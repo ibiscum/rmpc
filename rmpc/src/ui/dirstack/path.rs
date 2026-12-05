@@ -35,6 +35,14 @@ impl Path {
     pub fn starts_with(&self, other: &Path) -> bool {
         self.as_slice().starts_with(other.as_slice())
     }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn starts_with(&self, other: &Path) -> bool {
+        self.as_slice().starts_with(other.as_slice())
+    }
 }
 
 impl std::fmt::Display for Path {
