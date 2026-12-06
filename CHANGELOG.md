@@ -196,6 +196,14 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.12.0] - 2026-12-06
+
+### Added
+
 - `JumpToCurrent()` navigation action to select the currently playing song in the Queue and browser
   panes
 - `preserve_order` option to `AddOptions`. Setting it to `false` makes adding of songs much faster
