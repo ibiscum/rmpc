@@ -1,13 +1,15 @@
 name: Deploy to GitHub Pages
 
 on:
-  # Disabled on push for this fork so local changes cannot trigger upstream docs automation.
-  # push:
-  #   branches: [master]
-  #   paths:
-  #     - "assets/**"
-  #     - "CHANGELOG.md"
-  #     - "CONTRIBUTING.md"
+  # Trigger the workflow every time you push to the `main` branch
+  # Using a different branch name? Replace `main` with your branch’s name
+  push:
+    branches: [master]
+    paths:
+      - "rmpc/assets/**"
+      - "rmpcd/assets/**"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
   workflow_dispatch:
 
 jobs:
