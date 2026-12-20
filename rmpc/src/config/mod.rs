@@ -31,7 +31,7 @@ pub use search::{FilterKindFile, Search};
 
 use self::{
     keys::{KeyConfig, KeyConfigFile},
-    theme::{ConfigColor, UiConfig},
+    theme::UiConfig,
 };
 use crate::{
     config::tabs::{SizedPaneOrSplit, Tab, TabName},

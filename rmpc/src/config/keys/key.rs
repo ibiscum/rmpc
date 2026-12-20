@@ -166,8 +166,10 @@ impl Display for Key {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let has_ctrl = self.modifiers.contains(KeyModifiers::CONTROL);
         let has_alt = self.modifiers.contains(KeyModifiers::ALT);
-        let has_shift = self.modifiers.contains(KeyModifiers::SHIFT);
-        let has_no_modifiers = !has_ctrl && !has_alt && !has_shift;
+        // BackTab semantically represents Shift+Tab even if SHIFT bit is not present.
+        let has_shift =
+            self.modifiers.contains(KeyModifiers::SHIFT) || matches!(self.key, KeyCode::BackTab);
+        let has_no_modifiers = !has_ctrl && !has_alt && !self.modifiers.contains(KeyModifiers::SHIFT);
 
         if has_ctrl
             || has_alt
@@ -208,7 +210,6 @@ impl Display for Key {
             KeyCode::PageDown => write!(f, "PageDown"),
             KeyCode::Tab if has_no_modifiers => write!(f, "<Tab>"),
             KeyCode::Tab => write!(f, "Tab"),
-            KeyCode::BackTab if has_no_modifiers => write!(f, "<Tab>"),
             KeyCode::BackTab => write!(f, "Tab"),
             KeyCode::Delete if has_no_modifiers => write!(f, "<Del>"),
             KeyCode::Delete => write!(f, "Del"),
@@ -375,6 +376,91 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn crossterm_key_event_uppercase_implies_shift() {
+        let key = Key::from(CKeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
+        assert_eq!(
+            key,
+            Key { key: KeyCode::Char('A'), modifiers: KeyModifiers::SHIFT }
+        );
+    }
+
+    #[test]
+    fn crossterm_key_event_shifted_letter_normalizes_to_uppercase() {
+        let key = Key::from(CKeyEvent::new(KeyCode::Char('a'), KeyModifiers::SHIFT));
+        assert_eq!(
+            key,
+            Key { key: KeyCode::Char('A'), modifiers: KeyModifiers::SHIFT }
+        );
+    }
+
+    #[test]
+    fn builder_shift_on_tab_converts_to_backtab() {
+        let seq = KeySequence::new().tab().shift();
+        assert_eq!(
+            seq,
+            KeySequence(vec![Key {
+                key: KeyCode::BackTab,
+                modifiers: KeyModifiers::SHIFT
+            }])
+        );
+    }
+
+    #[test]
+    fn builder_shift_on_char_is_noop() {
+        let seq = KeySequence::new().char('a').shift();
+        assert_eq!(
+            seq,
+            KeySequence(vec![Key { key: KeyCode::Char('a'), modifiers: KeyModifiers::NONE }])
+        );
+    }
+
+    #[test]
+    fn backtab_without_shift_serializes_as_shift_tab() {
+        let key = Key { key: KeyCode::BackTab, modifiers: KeyModifiers::NONE };
+        assert_eq!(key.to_string(), "<S-Tab>");
+
+        let parsed: KeySequence = key.to_string().parse().unwrap();
+        assert_eq!(
+            parsed,
+            KeySequence(vec![Key {
+                key: KeyCode::BackTab,
+                modifiers: KeyModifiers::SHIFT
+            }])
+        );
+    }
+
+    #[test]
+    fn empty_sequence_fails_to_parse() {
+        let input = "";
+        assert!(input.parse::<KeySequence>().is_err());
+    }
+
+    #[rstest]
+    #[case("<C->")]
+    #[case("<C-Unknown>")]
+    #[case("<C-Tab")]
+    fn malformed_key_syntax_is_treated_as_literal_chars(#[case] input: &str) {
+        let parsed: KeySequence = input.parse().unwrap();
+        let expected = KeySequence(
+            input
+                .chars()
+                .map(|c| {
+                    if c.is_uppercase() {
+                        Key {
+                            key: KeyCode::Char(c.to_ascii_uppercase()),
+                            modifiers: KeyModifiers::SHIFT,
+                        }
+                    } else {
+                        Key { key: KeyCode::Char(c), modifiers: KeyModifiers::NONE }
+                    }
+                })
+                .collect(),
+        );
+
+        assert_eq!(parsed, expected);
+    }
 
     #[rstest]
     #[case("a",            Key { key: KeyCode::Char('a'), modifiers: KeyModifiers::NONE })]

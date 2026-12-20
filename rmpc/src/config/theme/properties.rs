@@ -587,10 +587,19 @@ impl TryFrom<PropertyFile<PropertyKindFile>> for Property<PropertyKind> {
                     replacements,
                 }) => PropertyKindOrText::Transform(Transform::Replace {
                     content: Box::new((*content).try_into()?),
-                    replacements: replacements
-                        .into_iter()
-                        .map(|r| -> Result<_> { Ok((r.r#match, r.replace.try_into()?)) })
-                        .try_collect()?,
+                    replacements: {
+                        let mut map = BTreeMap::new();
+                        for replacement in replacements {
+                            let replace = replacement.replace.try_into()?;
+                            if map.insert(replacement.r#match.clone(), replace).is_some() {
+                                bail!(
+                                    "Duplicate replacement key '{}' in Transform::Replace",
+                                    replacement.r#match
+                                );
+                            }
+                        }
+                        map
+                    },
                 }),
                 PropertyKindFileOrText::Sticker(value) => PropertyKindOrText::Sticker(value),
                 PropertyKindFileOrText::Property(prop) => {
@@ -620,7 +629,7 @@ impl TryFrom<PropertyFile<PropertyKindFile>> for Property<PropertyKind> {
                     PropertyKindOrText::Group(res)
                 }
             },
-            style: Some(value.style.to_config_or(None, None)?),
+            style: value.style.map(|s| s.to_config_or(None, None)).transpose()?,
             default: value
                 .default
                 .map(|v| -> Result<_> {
@@ -717,5 +726,104 @@ impl TryFrom<SongProperty> for Tag {
             SongProperty::LastModified() => bail!("Cannot convert LastModified to Tag"),
             SongProperty::Other(val) => Ok(Tag::Custom(val)),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_state_and_statev2_convert_as_expected() {
+        let legacy = StatusProperty::try_from(StatusPropertyFile::State).unwrap();
+        let modern = StatusProperty::try_from(StatusPropertyFile::StateV2 {
+            playing_label: "PLAY".to_string(),
+            paused_label: "PAUSE".to_string(),
+            stopped_label: "STOP".to_string(),
+            playing_style: None,
+            paused_style: None,
+            stopped_style: None,
+        })
+        .unwrap();
+
+        assert!(matches!(legacy, StatusProperty::State { .. }));
+        assert!(matches!(modern, StatusProperty::State { .. }));
+        match modern {
+            StatusProperty::State { playing_label, paused_label, stopped_label, .. } => {
+                assert_eq!(playing_label, "PLAY");
+                assert_eq!(paused_label, "PAUSE");
+                assert_eq!(stopped_label, "STOP");
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn active_output_defaults_labels_to_name() {
+        let property = StatusProperty::try_from(StatusPropertyFile::ActiveOutput {
+            name: "speaker".to_string(),
+            on_label: None,
+            off_label: None,
+            on_style: None,
+            off_style: None,
+        })
+        .unwrap();
+
+        match property {
+            StatusProperty::ActiveOutput { name, on_label, off_label, .. } => {
+                assert_eq!(name, "speaker");
+                assert_eq!(on_label, "speaker");
+                assert_eq!(off_label, "speaker");
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn property_style_none_stays_none() {
+        let input = PropertyFile {
+            kind: PropertyKindFileOrText::Text("x".to_string()),
+            style: None,
+            default: None,
+        };
+
+        let converted: Property<PropertyKind> = input.try_into().unwrap();
+        assert!(converted.style.is_none());
+    }
+
+    #[test]
+    fn replace_transform_rejects_duplicate_match_keys() {
+        let input = PropertyFile {
+            kind: PropertyKindFileOrText::Transform(TransformFile::Replace {
+                content: Box::new(PropertyFile::property(PropertyKindFile::Song(
+                    SongPropertyFile::Title,
+                ))),
+                replacements: vec![
+                    ReplacementFile {
+                        r#match: "dup".to_string(),
+                        replace: PropertyFile::text("A"),
+                    },
+                    ReplacementFile {
+                        r#match: "dup".to_string(),
+                        replace: PropertyFile::text("B"),
+                    },
+                ],
+            }),
+            style: None,
+            default: None,
+        };
+
+        let err = Property::<PropertyKind>::try_from(input).unwrap_err();
+        assert!(err.to_string().contains("Duplicate replacement key 'dup'"));
+    }
+
+    #[test]
+    fn song_property_to_tag_maps_and_rejects_expected_variants() {
+        let tag = Tag::try_from(SongProperty::Title).unwrap();
+        assert_eq!(tag, Tag::Title);
+
+        let err = Tag::try_from(SongProperty::Duration).unwrap_err();
+        assert_eq!(err.to_string(), "Cannot convert Duration to Tag");
     }
 }

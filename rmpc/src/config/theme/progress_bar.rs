@@ -1,29 +1,37 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use ratatui::style::{Color, Style};
 use serde::{Deserialize, Serialize};
 
 use super::{StyleFile, style::ToConfigOr};
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct ProgressBarConfig {
-    /// Symbols for the rogress bar at the bottom of the screen
+    /// Symbols for the progress bar at the bottom of the screen
     /// First symbol is used for the start boundary of the progress bar
     /// Second symbol is used for the elapsed part of the progress bar
     /// Third symbol is used for the thumb
     /// Fourth symbol is used for the remaining part of the progress bar
     /// Fifth symbol is used for the end boundary of the progress bar
     pub symbols: [String; 5],
-    /// Fall sback to blue for foreground and black for background
+    /// Falls back to blue for foreground and black for background
     pub elapsed_style: Style,
     /// Thumb at the end of the elapsed part of the progress bar
-    /// Fall sback to blue for foreground and black for background
+    /// Falls back to blue for foreground and black for background
     pub thumb_style: Style,
-    /// Fall sback to black for foreground and default color for background
+    /// Falls back to black for foreground and default color for background
     /// For transparent track you should set the track symbol to empty string
     pub track_style: Style,
     /// Whether to use only the track symbol and style when the progress is
     /// empty (0%).
     pub use_track_when_empty: bool,
+}
+
+impl Default for ProgressBarConfig {
+    fn default() -> Self {
+        ProgressBarConfigFile::default()
+            .into_config()
+            .expect("Default ProgressBarConfigFile should convert successfully")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,6 +72,12 @@ impl Default for ProgressBarConfigFile {
 
 impl ProgressBarConfigFile {
     pub(super) fn into_config(mut self) -> Result<ProgressBarConfig> {
+        ensure!(
+            self.symbols.len() == 3 || self.symbols.len() == 5,
+            "Expected progress_bar.symbols to have exactly 3 or 5 symbols, got {}",
+            self.symbols.len()
+        );
+
         if self.symbols.len() == 3 {
             self.symbols.resize(5, String::default());
             let s0 = self.symbols[0].clone();
@@ -145,6 +159,54 @@ mod tests {
             "d".to_owned(),
             "e".to_owned()
         ]);
+    }
+
+    #[test_case(0; "empty")]
+    #[test_case(1; "one")]
+    #[test_case(2; "two")]
+    #[test_case(4; "four")]
+    #[test_case(6; "six")]
+    fn rejects_invalid_symbol_lengths(len: usize) {
+        let input = ProgressBarConfigFile {
+            symbols: (0..len).map(|i| i.to_string()).collect(),
+            ..Default::default()
+        };
+
+        let err = input.into_config().unwrap_err();
+        assert!(err.to_string().contains("exactly 3 or 5 symbols"));
+    }
+
+    #[test]
+    fn preserves_use_track_when_empty() {
+        let input = ProgressBarConfigFile { use_track_when_empty: false, ..Default::default() };
+        let result = input.into_config().unwrap();
+        assert!(!result.use_track_when_empty);
+    }
+
+    #[test]
+    fn runtime_default_matches_file_default() {
+        let runtime_default = super::ProgressBarConfig::default();
+        let from_file = ProgressBarConfigFile::default().into_config().unwrap();
+        assert_eq!(runtime_default.symbols, from_file.symbols);
+        assert_eq!(runtime_default.elapsed_style, from_file.elapsed_style);
+        assert_eq!(runtime_default.thumb_style, from_file.thumb_style);
+        assert_eq!(runtime_default.track_style, from_file.track_style);
+        assert_eq!(runtime_default.use_track_when_empty, from_file.use_track_when_empty);
+    }
+
+    #[test]
+    fn invalid_style_color_propagates_error() {
+        let input = ProgressBarConfigFile {
+            elapsed_style: Some(StyleFile {
+                fg: Some("definitely-not-a-color".to_string()),
+                bg: None,
+                modifiers: None,
+            }),
+            ..Default::default()
+        };
+
+        let err = input.into_config().unwrap_err();
+        assert!(err.to_string().contains("Invalid color format"));
     }
 
     #[test_case(None,         None,         Style::default().fg(RC::Blue)                ; "uses default colors")]

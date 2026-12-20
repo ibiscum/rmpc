@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use ::serde::{Deserialize, Serialize};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use cava::{CavaTheme, CavaThemeFile};
 use itertools::Itertools;
 use level_styles::{LevelStyles, LevelStylesFile};
@@ -282,75 +282,53 @@ pub struct SymbolsConfig {
     pub marker_current_style: Option<Style>,
 }
 
-impl From<SymbolsFile> for SymbolsConfig {
-    fn from(value: SymbolsFile) -> Self {
-        Self {
+impl TryFrom<SymbolsFile> for SymbolsConfig {
+    type Error = anyhow::Error;
+
+    fn try_from(value: SymbolsFile) -> Result<Self, Self::Error> {
+        Ok(Self {
             song: value.song,
             dir: value.dir,
             playlist: value.playlist,
             marker: value.marker,
             ellipsis: value.ellipsis.unwrap_or_else(|| "...".to_string()),
-            song_style: value
-                .song_style
-                .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
-            dir_style: value
-                .dir_style
-                .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
-            playlist_style: value
-                .playlist_style
-                .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
-            marker_style: value
-                .marker_style
-                .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+            song_style: value.song_style.map(|s| s.to_config_or(None, None)).transpose()?,
+            dir_style: value.dir_style.map(|s| s.to_config_or(None, None)).transpose()?,
+            playlist_style: value.playlist_style.map(|s| s.to_config_or(None, None)).transpose()?,
+            marker_style: value.marker_style.map(|s| s.to_config_or(None, None)).transpose()?,
             song_highlighted_style: value
                 .song_highlighted_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             dir_highlighted_style: value
                 .dir_highlighted_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             playlist_highlighted_style: value
                 .playlist_highlighted_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             marker_highlighted_style: value
                 .marker_highlighted_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             song_current_style: value
                 .song_current_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             dir_current_style: value
                 .dir_current_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             playlist_current_style: value
                 .playlist_current_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
+                .transpose()?,
             marker_current_style: value
                 .marker_current_style
                 .map(|s| s.to_config_or(None, None))
-                .transpose()
-                .unwrap_or_default(),
-        }
+                .transpose()?,
+        })
     }
 }
 #[derive(Default, Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -434,6 +412,17 @@ impl TryFrom<UiConfigFile> for UiConfig {
 
     #[allow(clippy::similar_names)]
     fn try_from(value: UiConfigFile) -> Result<Self, Self::Error> {
+        ensure!(
+            value.header_column_widths.len() >= 3,
+            "Expected at least 3 header_column_widths entries, got {}",
+            value.header_column_widths.len()
+        );
+        ensure!(
+            value.browser_column_widths.len() >= 3,
+            "Expected at least 3 browser_column_widths entries, got {}",
+            value.browser_column_widths.len()
+        );
+
         let fg_color = StringColor(value.text_color.clone()).to_color()?;
         let bg_color = StringColor(value.background_color).to_color()?;
         let header_bg_color = StringColor(value.header_background_color).to_color()?.or(bg_color);
@@ -461,7 +450,7 @@ impl TryFrom<UiConfigFile> for UiConfig {
             highlight_border_style: value
                 .highlight_border_style
                 .to_config_or(border.fg, border.bg)?,
-            symbols: value.symbols.into(),
+            symbols: value.symbols.try_into()?,
             scrollbar: value
                 .scrollbar
                 .map(|sc| sc.into_config(border.fg.unwrap_or_default()))
@@ -509,5 +498,40 @@ impl TryFrom<UiConfigFile> for UiConfig {
             lyrics: value.lyrics.into(),
             border_symbol_sets: border_set_lib,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_config_rejects_short_header_column_widths() {
+        let cfg = UiConfigFile { header_column_widths: vec![30, 70], ..UiConfigFile::default() };
+
+        let err = UiConfig::try_from(cfg).unwrap_err();
+        assert!(err.to_string().contains("Expected at least 3 header_column_widths entries"));
+    }
+
+    #[test]
+    fn ui_config_rejects_short_browser_column_widths() {
+        let cfg = UiConfigFile {
+            browser_column_widths: vec![20, 80],
+            ..UiConfigFile::default()
+        };
+
+        let err = UiConfig::try_from(cfg).unwrap_err();
+        assert!(err.to_string().contains("Expected at least 3 browser_column_widths entries"));
+    }
+
+    #[test]
+    fn symbols_conversion_propagates_style_errors() {
+        let mut cfg = UiConfigFile::default();
+        cfg.symbols.song_style =
+            Some(StyleFile { fg: Some("definitely-not-a-color".to_string()), bg: None, modifiers: None });
+
+        let err = UiConfig::try_from(cfg).unwrap_err();
+        assert!(err.to_string().contains("Invalid color format"));
     }
 }

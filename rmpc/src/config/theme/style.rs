@@ -142,11 +142,12 @@ impl ToConfigOr for Option<StyleFile> {
     }
 }
 
-impl TryFrom<&[u8]> for crate::config::ConfigColor {
+impl TryFrom<&[u8]> for ConfigColor {
     type Error = anyhow::Error;
 
     fn try_from(input: &[u8]) -> Result<Self, Self::Error> {
         match input {
+            b"none" => Ok(Self::Reset),
             b"reset" => Ok(Self::Reset),
             b"default" => Ok(Self::Reset),
             b"black" => Ok(Self::Black),
@@ -166,8 +167,9 @@ impl TryFrom<&[u8]> for crate::config::ConfigColor {
             b"light_cyan" => Ok(Self::LightCyan),
             b"white" => Ok(Self::White),
             s if input.len() == 7 && input.first().is_some_and(|v| v == &b'#') => {
-                let res = std::str::from_utf8(s.strip_prefix(b"#").context("")?)?;
-                let res = u32::from_str_radix(res, 16).context("")?;
+                let res = std::str::from_utf8(s.strip_prefix(b"#").context("Missing # prefix")?)
+                    .context("Failed to parse HEX color as UTF-8")?;
+                let res = u32::from_str_radix(res, 16).context("Failed to parse HEX color")?;
                 Ok(Self::Hex(res))
             }
             s if s.starts_with(b"rgb(") => {
@@ -270,9 +272,9 @@ pub enum ConfigColor {
     Indexed(u8),
 }
 
-impl From<crate::config::ConfigColor> for RColor {
-    fn from(value: crate::config::ConfigColor) -> Self {
-        use crate::config::ConfigColor as CColor;
+impl From<ConfigColor> for RColor {
+    fn from(value: ConfigColor) -> Self {
+        use ConfigColor as CColor;
         match value {
             CColor::Reset => RColor::Reset,
             CColor::Black => RColor::Black,
@@ -301,14 +303,16 @@ impl From<crate::config::ConfigColor> for RColor {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use ratatui::style::{Color as RC, Style as RS};
     use ratatui::style::Modifier as RM;
     use test_case::test_case;
 
-    use crate::config::{ConfigColor, theme::style::Modifiers};
+    use crate::config::theme::style::{ConfigColor, Modifiers, StringColor, StyleFile, ToConfigOr};
 
     #[test]
     #[rustfmt::skip]
     fn string_values() {
+        assert_eq!(ConfigColor::try_from("none".as_bytes()).unwrap(), ConfigColor::Reset);
         assert_eq!(ConfigColor::try_from("reset".as_bytes()).unwrap(), ConfigColor::Reset);
         assert_eq!(ConfigColor::try_from("default".as_bytes()).unwrap(), ConfigColor::Reset);
         assert_eq!(ConfigColor::try_from("black".as_bytes()).unwrap(), ConfigColor::Black);
@@ -344,6 +348,13 @@ mod tests {
     }
 
     #[test]
+    fn invalid_hex_chars() {
+        let input: &[u8] = b"#gg00ff";
+        let result = ConfigColor::try_from(input);
+        assert!(result.unwrap_err().to_string().contains("Failed to parse HEX color"));
+    }
+
+    #[test]
     fn rgb_value() {
         let input: &[u8] = b"rgb(255,0,255)";
         let result = ConfigColor::try_from(input).unwrap();
@@ -358,6 +369,20 @@ mod tests {
     }
 
     #[test]
+    fn invalid_rgb_missing_component() {
+        let input: &[u8] = b"rgb(255,0)";
+        let result = ConfigColor::try_from(input);
+        assert!(result.unwrap_err().to_string().contains("No blue color present"));
+    }
+
+    #[test]
+    fn invalid_rgb_extra_component() {
+        let input: &[u8] = b"rgb(1,2,3,4)";
+        let result = ConfigColor::try_from(input);
+        assert!(result.unwrap_err().to_string().contains("Failed to parse RGB color"));
+    }
+
+    #[test]
     fn indexed_value() {
         let input: &[u8] = b"255";
         let result = ConfigColor::try_from(input).unwrap();
@@ -369,6 +394,92 @@ mod tests {
         let input: &[u8] = b"256";
         let result = ConfigColor::try_from(input);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn invalid_non_utf8_color() {
+        let input: &[u8] = &[0xff];
+        let result = ConfigColor::try_from(input);
+        assert!(result.unwrap_err().to_string().contains("Invalid color format"));
+    }
+
+    #[test]
+    fn string_color_none_maps_to_none() {
+        assert_eq!(StringColor(None).to_color().unwrap(), None);
+    }
+
+    #[test]
+    fn string_color_valid_maps_to_color() {
+        assert_eq!(StringColor(Some("blue".to_string())).to_color().unwrap(), Some(RC::Blue));
+    }
+
+    #[test]
+    fn string_color_invalid_returns_error() {
+        let err = StringColor(Some("no-such-color".to_string())).to_color().unwrap_err();
+        assert!(err.to_string().contains("Invalid color format"));
+    }
+
+    #[test]
+    fn stylefile_to_config_or_uses_defaults_when_fields_missing() {
+        let style = StyleFile { fg: None, bg: None, modifiers: None };
+        let result = style.to_config_or(Some(RC::Red), Some(RC::Blue)).unwrap();
+        assert_eq!(result, RS::default().fg(RC::Red).bg(RC::Blue));
+    }
+
+    #[test]
+    fn stylefile_to_config_or_prefers_explicit_values() {
+        let style = StyleFile {
+            fg: Some("green".to_string()),
+            bg: Some("magenta".to_string()),
+            modifiers: None,
+        };
+        let result = style.to_config_or(Some(RC::Red), Some(RC::Blue)).unwrap();
+        assert_eq!(result, RS::default().fg(RC::Green).bg(RC::Magenta));
+    }
+
+    #[test]
+    fn option_stylefile_none_uses_defaults_without_modifiers() {
+        let style: Option<StyleFile> = None;
+        let result = style.to_config_or(Some(RC::Yellow), Some(RC::DarkGray)).unwrap();
+        assert_eq!(result, RS::default().fg(RC::Yellow).bg(RC::DarkGray));
+    }
+
+    #[test]
+    fn option_stylefile_some_uses_partial_defaults_and_modifiers() {
+        let style = Some(StyleFile {
+            fg: Some("cyan".to_string()),
+            bg: None,
+            modifiers: Some(Modifiers::Bold | Modifiers::Italic),
+        });
+        let result = style.to_config_or(Some(RC::Red), Some(RC::DarkGray)).unwrap();
+        assert_eq!(
+            result,
+            RS::default().fg(RC::Cyan).bg(RC::DarkGray).add_modifier(RM::BOLD | RM::ITALIC)
+        );
+    }
+
+    #[test]
+    fn modifiers_display_is_stable_and_ordered() {
+        let value = Modifiers::Bold | Modifiers::Dim | Modifiers::Italic | Modifiers::Underlined;
+        assert_eq!(value.to_string(), "bdiu");
+    }
+
+    #[test]
+    fn stylefile_display_uses_none_for_missing_fields() {
+        let style = StyleFile::default();
+        assert_eq!(style.to_string(), "Style(none,none,none)");
+    }
+
+    #[test]
+    fn config_color_hex_maps_to_ratatui_color() {
+        let result: RC = ConfigColor::Hex(0x12_ab_cd).into();
+        assert_eq!(result, RC::Rgb(0x12, 0xab, 0xcd));
+    }
+
+    #[test]
+    fn config_color_indexed_maps_to_ratatui_color() {
+        let result: RC = ConfigColor::Indexed(42).into();
+        assert_eq!(result, RC::Indexed(42));
     }
 
     #[test_case(Modifiers::Bold,       RM::BOLD; "bold")]

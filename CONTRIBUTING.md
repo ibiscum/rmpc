@@ -100,8 +100,8 @@ This is just a small checklist to potentially reduce the amount of back and fort
 pull requests.
 
 * [Format](#formatting-the-code) the code
-* Run clippy (stable)
-* Ensure that all tests pass by running `cargo test`
+* Run clippy (stable): `cargo clippy --workspace --all-targets -- -D warnings`
+* Ensure that all tests pass by running `cargo test --workspace --all-targets`
 * Update the [documentation](https://github.com/rmpc-org/rmpc-org.github.io) if your feature changed, added or removed behavior
 * Note your change in the changelog
 * Address all comments in the pull request

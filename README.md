@@ -10,6 +10,29 @@ heavily inspired by [ncmpcpp](https://github.com/ncmpcpp/ncmpcpp) and
 
 Description, configuration and installation methods can be found on [the rmpc website](https://rmpc.mierak.dev)
 
+## Build, run, test and install from source
+
+```bash
+# Build all workspace crates
+cargo build --workspace
+
+# Run the TUI client
+cargo run --package rmpc
+
+# Run the daemon
+cargo run --package rmpcd
+
+# Run the full test suite used in CI
+cargo test --workspace --all-targets
+
+# Run clippy checks used in CI
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Install binaries from source
+cargo install --path rmpc
+cargo install --path rmpcd
+```
+
 ## Main Features
 
 - Album cover art display if your terminal supports either of Kitty, Sixel, Iterm2 protocols, or via ueberzuggpp

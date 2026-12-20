@@ -424,7 +424,7 @@ impl ToDescription for QueueActions {
             QueueActions::SelectAlbum => "Marks songs of album around selected song".into(),
             QueueActions::Shuffle => "Shuffles the current queue".into(),
             QueueActions::SortByColumn(idx) => {
-                format!("Sort the queue by the {idx}. column").into()
+                format!("Sort the queue by the {}. column", idx + 1).into()
             }
             QueueActions::Sort { kind } => match kind {
                 Sort::Modal(opts) => format!("Open sort modal with {} options", opts.len()).into(),
@@ -1413,5 +1413,210 @@ impl ToDescription for SearchActions {
 impl From<SearchActionsFile> for SearchActions {
     fn from(_value: SearchActionsFile) -> Self {
         unreachable!()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::collections::HashMap;
+
+    use rmpc_mpd::{
+        commands::{Song, metadata_tag::MetadataTag},
+        queue_position::QueuePosition,
+    };
+    use rmpc_shared::env::ENV;
+
+    use super::*;
+
+    fn song(album: &str, album_artist: &str) -> Song {
+        let mut metadata = HashMap::new();
+        metadata.insert("album".to_string(), MetadataTag::Single(album.to_string()));
+        metadata.insert(
+            "album_artist".to_string(),
+            MetadataTag::Single(album_artist.to_string()),
+        );
+
+        Song { metadata, ..Song::default() }
+    }
+
+    #[test]
+    fn queue_sort_by_column_rejects_zero_index() {
+        let err = QueueActions::try_from(QueueActionsFile::SortByColumn(0)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Column index for SortByColumn must be 1 or higher"
+        );
+    }
+
+    #[test]
+    fn queue_sort_by_column_description_stays_one_based() {
+        let action = QueueActions::try_from(QueueActionsFile::SortByColumn(1)).unwrap();
+        assert_eq!(action.to_description(), "Sort the queue by the 1. column");
+    }
+
+    #[test]
+    fn queue_deprecated_actions_map_to_unused() {
+        assert_eq!(
+            QueueActions::try_from(QueueActionsFile::Save).unwrap(),
+            QueueActions::Unused
+        );
+        assert_eq!(
+            QueueActions::try_from(QueueActionsFile::AddToPlaylist).unwrap(),
+            QueueActions::Unused
+        );
+        assert_eq!(
+            QueueActions::try_from(QueueActionsFile::ShowInfo).unwrap(),
+            QueueActions::Unused
+        );
+    }
+
+    #[test]
+    fn rate_modal_requires_at_least_one_input_mode() {
+        let err = CommonAction::try_from(CommonActionFile::Rate {
+            kind: RateKind::Modal { values: vec![], custom: false, like: false },
+            current: false,
+            min_rating: 0,
+            max_rating: 10,
+        })
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "At least one of 'values', 'custom' or 'like' must be set for rating modal"
+        );
+    }
+
+    #[test]
+    fn rate_rejects_values_outside_bounds() {
+        let min_err = CommonAction::try_from(CommonActionFile::Rate {
+            kind: RateKind::Modal { values: vec![-1], custom: false, like: false },
+            current: false,
+            min_rating: 0,
+            max_rating: 10,
+        })
+        .unwrap_err();
+        assert_eq!(min_err.to_string(), "Rating must be at least 0");
+
+        let max_err = CommonAction::try_from(CommonActionFile::Rate {
+            kind: RateKind::Modal { values: vec![11], custom: false, like: false },
+            current: false,
+            min_rating: 0,
+            max_rating: 10,
+        })
+        .unwrap_err();
+        assert_eq!(max_err.to_string(), "Rating must be at most 10");
+
+        let value_err = CommonAction::try_from(CommonActionFile::Rate {
+            kind: RateKind::Value(11),
+            current: false,
+            min_rating: 0,
+            max_rating: 10,
+        })
+        .unwrap_err();
+        assert_eq!(value_err.to_string(), "Rating must be between 0 and 10");
+    }
+
+    #[test]
+    fn rate_accepts_valid_configuration() {
+        let modal = CommonAction::try_from(CommonActionFile::Rate {
+            kind: RateKind::Modal { values: vec![0, 5, 10], custom: false, like: false },
+            current: false,
+            min_rating: 0,
+            max_rating: 10,
+        })
+        .unwrap();
+        assert!(matches!(modal, CommonAction::Rate { .. }));
+
+        let value = CommonAction::try_from(CommonActionFile::Rate {
+            kind: RateKind::Value(7),
+            current: true,
+            min_rating: 0,
+            max_rating: 10,
+        })
+        .unwrap();
+        assert!(matches!(value, CommonAction::Rate { .. }));
+    }
+
+    #[test]
+    fn addopts_returns_error_without_current_song_when_required() {
+        let opts = AddOpts {
+            autoplay: AutoplayKind::First,
+            all: false,
+            position: Position::AfterCurrentSong,
+            preserve_order: true,
+        };
+
+        let err = opts
+            .autoplay_idx_and_queue_position(&[], None, None)
+            .unwrap_err();
+        assert_eq!(err.to_string(), "No current song to queue after");
+    }
+
+    #[test]
+    fn addopts_hovered_at_end_of_queue_offsets_by_queue_len() {
+        let queue = vec![Song::default(), Song::default(), Song::default()];
+        let opts = AddOpts {
+            autoplay: AutoplayKind::Hovered,
+            all: false,
+            position: Position::EndOfQueue,
+            preserve_order: true,
+        };
+
+        let (autoplay_idx, queue_position) =
+            opts.autoplay_idx_and_queue_position(&queue, None, Some(1)).unwrap();
+        assert_eq!(autoplay_idx, Some(4));
+        assert_eq!(queue_position, None);
+    }
+
+    #[test]
+    fn addopts_hovered_or_first_after_current_album_uses_album_end() {
+        let queue = vec![song("A", "AA"), song("A", "AA"), song("B", "BB")];
+        let opts = AddOpts {
+            autoplay: AutoplayKind::HoveredOrFirst,
+            all: false,
+            position: Position::AfterCurrentAlbum,
+            preserve_order: true,
+        };
+
+        let (autoplay_idx, queue_position) =
+            opts.autoplay_idx_and_queue_position(&queue, Some(0), None).unwrap();
+        assert_eq!(autoplay_idx, Some(2));
+        assert_eq!(queue_position, Some(QueuePosition::Absolute(2)));
+    }
+
+    #[test]
+    fn addopts_errors_when_album_range_cannot_be_found() {
+        let queue = vec![song("A", "AA")];
+        let opts = AddOpts {
+            autoplay: AutoplayKind::HoveredOrFirst,
+            all: false,
+            position: Position::AfterCurrentAlbum,
+            preserve_order: true,
+        };
+
+        let err = opts
+            .autoplay_idx_and_queue_position(&queue, Some(99), None)
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Current song's album range not found");
+    }
+
+    #[test]
+    fn external_command_detects_placeholders_and_expands_tilde() {
+        let action = GlobalAction::from(GlobalActionFile::ExternalCommand {
+            command: vec!["echo {}".to_string(), "~/tmp".to_string()],
+            description: None,
+        });
+
+        let GlobalAction::ExternalCommand { prompt, command, .. } = action else {
+            panic!("expected GlobalAction::ExternalCommand");
+        };
+
+        assert!(prompt);
+        if let Ok(home) = ENV.var("HOME") {
+            assert_eq!(command[1], format!("{home}/tmp"));
+        } else {
+            assert_eq!(command[1], "~/tmp");
+        }
     }
 }

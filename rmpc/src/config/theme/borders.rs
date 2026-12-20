@@ -15,17 +15,61 @@ impl TryFrom<BorderSetLibFile> for BorderSetLib {
     type Error = PaneConversionError;
 
     fn try_from(value: BorderSetLibFile) -> Result<Self, Self::Error> {
-        let lib = BorderSetLib::default();
+        fn library_refs_resolved(value: &BorderSetLibFileEnum, resolved: &BorderSetLib) -> bool {
+            fn symbols_ready(symbols: &BorderSymbolsFile, resolved: &BorderSetLib) -> bool {
+                match symbols {
+                    BorderSymbolsFile::Library(name) => resolved.0.contains_key(name),
+                    BorderSymbolsFile::Inherited(inherited) => {
+                        symbols_ready(inherited.parent.as_ref(), resolved)
+                    }
+                    _ => true,
+                }
+            }
 
-        Ok(Self(
-            value
-                .0
-                .into_iter()
-                .map(|(k, v)| -> Result<(String, BorderSet), PaneConversionError> {
-                    Ok((k, v.into_border_set(&lib)?))
-                })
-                .collect::<Result<_, _>>()?,
-        ))
+            match value {
+                BorderSetLibFileEnum::Custom(_) => true,
+                BorderSetLibFileEnum::Inherited(inherited) => {
+                    symbols_ready(inherited.parent.as_ref(), resolved)
+                }
+            }
+        }
+
+        let mut pending = value.0;
+        let mut resolved = BorderSetLib::default();
+
+        while !pending.is_empty() {
+            let mut progressed = false;
+            let names = pending.keys().cloned().collect::<Vec<_>>();
+
+            for name in names {
+                let Some(candidate) = pending.get(&name) else {
+                    continue;
+                };
+                if !library_refs_resolved(candidate, &resolved) {
+                    continue;
+                }
+
+                let candidate = pending
+                    .remove(&name)
+                    .expect("Candidate should be available because key was collected from map");
+                let set = candidate.into_border_set(&resolved)?;
+                resolved.0.insert(name, set);
+                progressed = true;
+            }
+
+            if !progressed {
+                let (_, candidate) = pending
+                    .into_iter()
+                    .next()
+                    .expect("Pending map is non-empty when no progress was made");
+                // Return the concrete conversion error (for example
+                // MissingBorderSet) from any unresolved candidate.
+                candidate.into_border_set(&resolved)?;
+                unreachable!("Conversion should fail for unresolved border set candidate");
+            }
+        }
+
+        Ok(resolved)
     }
 }
 
@@ -182,5 +226,90 @@ impl BorderSymbolsFile {
                 .map(|s| BorderSymbols::Custom(s.clone()))
                 .ok_or_else(|| PaneConversionError::MissingBorderSet(name)),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn border_set(ch: &str) -> BorderSet {
+        BorderSet {
+            top_left: ch.to_string(),
+            top_right: ch.to_string(),
+            bottom_left: ch.to_string(),
+            bottom_right: ch.to_string(),
+            vertical_left: ch.to_string(),
+            vertical_right: ch.to_string(),
+            horizontal_top: ch.to_string(),
+            horizontal_bottom: ch.to_string(),
+        }
+    }
+
+    #[test]
+    fn library_inheritance_resolves_forward_reference() {
+        let lib_file = BorderSetLibFile(HashMap::from([
+            (
+                "derived".to_string(),
+                BorderSetLibFileEnum::Inherited(BorderSetInherited {
+                    parent: Box::new(BorderSymbolsFile::Library("base".to_string())),
+                    top_left: Some("X".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("base".to_string(), BorderSetLibFileEnum::Custom(border_set("A"))),
+        ]));
+
+        let lib = BorderSetLib::try_from(lib_file).unwrap();
+        let derived = lib.0.get("derived").unwrap();
+
+        assert_eq!(derived.top_left, "X");
+        assert_eq!(derived.top_right, "A");
+        assert_eq!(derived.horizontal_bottom, "A");
+    }
+
+    #[test]
+    fn library_inheritance_fails_for_missing_parent() {
+        let lib_file = BorderSetLibFile(HashMap::from([(
+            "derived".to_string(),
+            BorderSetLibFileEnum::Inherited(BorderSetInherited {
+                parent: Box::new(BorderSymbolsFile::Library("missing".to_string())),
+                ..Default::default()
+            }),
+        )]));
+
+        let err = BorderSetLib::try_from(lib_file).unwrap_err();
+        assert_eq!(err.to_string(), "Missing border set: missing");
+    }
+
+    #[test]
+    fn symbols_file_library_variant_uses_library_set() {
+        let mut lib = BorderSetLib::default();
+        lib.0.insert("named".to_string(), border_set("N"));
+
+        let symbols = BorderSymbolsFile::Library("named".to_string())
+            .into_symbols(&lib)
+            .unwrap();
+
+        assert_eq!(symbols, BorderSymbols::Custom(border_set("N")));
+    }
+
+    #[test]
+    fn inherited_symbols_override_selected_fields_only() {
+        let parent = border_set("P");
+        let inherited = BorderSetInherited {
+            parent: Box::new(BorderSymbolsFile::Custom(parent.clone())),
+            bottom_right: Some("X".to_string()),
+            horizontal_top: Some("-".to_string()),
+            ..Default::default()
+        };
+
+        let result = inherited.into_border_set(&BorderSetLib::default()).unwrap();
+
+        assert_eq!(result.bottom_right, "X");
+        assert_eq!(result.horizontal_top, "-");
+        assert_eq!(result.top_left, parent.top_left);
+        assert_eq!(result.vertical_right, parent.vertical_right);
     }
 }

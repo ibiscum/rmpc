@@ -75,7 +75,7 @@ pub struct SongTableColumnFile {
     /// If not set, the property name will be used
     pub(super) label: Option<String>,
     pub(super) label_prop: Option<PropertyFile<SongPropertyFile>>,
-    /// Width of the column in percent
+    /// Width of the column in percent or fixed length
     pub(super) width_percent: Option<u16>,
     pub(super) width: Option<String>,
     /// Text alignment of the text in the column
@@ -282,10 +282,19 @@ impl PropertyFile<SongPropertyFile> {
                     replacements,
                 }) => PropertyKindOrText::Transform(Transform::Replace {
                     content: Box::new((*content).convert()?),
-                    replacements: replacements
-                        .into_iter()
-                        .map(|r| -> Result<_> { Ok((r.r#match, r.replace.convert()?)) })
-                        .try_collect()?,
+                    replacements: {
+                        let mut map = std::collections::BTreeMap::new();
+                        for replacement in replacements {
+                            let replace = replacement.replace.convert()?;
+                            if map.insert(replacement.r#match.clone(), replace).is_some() {
+                                bail!(
+                                    "Duplicate replacement key '{}' in Transform::Replace",
+                                    replacement.r#match
+                                );
+                            }
+                        }
+                        map
+                    },
                 }),
                 PropertyKindFileOrText::Sticker(value) => PropertyKindOrText::Sticker(value),
                 PropertyKindFileOrText::Property(prop) => PropertyKindOrText::Property(prop.into()),
@@ -297,7 +306,7 @@ impl PropertyFile<SongPropertyFile> {
                     PropertyKindOrText::Group(res)
                 }
             },
-            style: Some(self.style.to_config_or(None, None)?),
+            style: self.style.map(|s| s.to_config_or(None, None)).transpose()?,
             default: self
                 .default
                 .map(|v| -> Result<_> { Ok(Box::new((*v).convert()?)) })
@@ -326,11 +335,135 @@ impl PropertyFile<SongPropertyFile> {
                     PropertyKindOrText::Group(res)
                 }
             },
-            style: Some(self.style.to_config_or(None, None)?),
+            style: self.style.map(|s| s.to_config_or(None, None)).transpose()?,
             default: self
                 .default
                 .map(|v| -> Result<_> { Ok(Box::new((*v).convert_text_group_only()?)) })
                 .transpose()?,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::config::theme::properties::ReplacementFile;
+
+    fn base_column() -> SongTableColumnFile {
+        SongTableColumnFile {
+            prop: PropertyFile::property(SongPropertyFile::Title),
+            label: None,
+            label_prop: None,
+            width_percent: None,
+            width: Some("10%".to_string()),
+            alignment: None,
+            scroll_speed: None,
+        }
+    }
+
+    #[test]
+    fn width_prefers_width_over_width_percent() {
+        let mut col = base_column();
+        col.width = Some("25%".to_string());
+        col.width_percent = Some(80);
+
+        let result: QueueTableColumns = QueueTableColumnsFile(vec![col]).try_into().unwrap();
+        assert!(matches!(result.0[0].width, PercentOrLength::Percent(25)));
+    }
+
+    #[test]
+    fn width_uses_width_percent_when_width_is_missing() {
+        let mut col = base_column();
+        col.width = None;
+        col.width_percent = Some(80);
+
+        let result: QueueTableColumns = QueueTableColumnsFile(vec![col]).try_into().unwrap();
+        assert!(matches!(result.0[0].width, PercentOrLength::Percent(80)));
+    }
+
+    #[test]
+    fn width_rejects_ratio_in_song_table() {
+        let mut col = base_column();
+        col.width = Some("1r".to_string());
+
+        let err = QueueTableColumns::try_from(QueueTableColumnsFile(vec![col])).unwrap_err();
+        let err_text = format!("{err:#}");
+        assert!(err_text.contains("song_table_format cannot contain ratio widths"));
+    }
+
+    #[test]
+    fn width_rejects_invalid_format() {
+        let mut col = base_column();
+        col.width = Some("bad-width".to_string());
+
+        let err = QueueTableColumns::try_from(QueueTableColumnsFile(vec![col])).unwrap_err();
+        let err_text = format!("{err:#}");
+        assert!(err_text.contains("Invalid width format"));
+    }
+
+    #[test]
+    fn width_is_required() {
+        let mut col = base_column();
+        col.width = None;
+        col.width_percent = None;
+
+        let err = QueueTableColumns::try_from(QueueTableColumnsFile(vec![col])).unwrap_err();
+        assert!(err.to_string().contains("Song table column width must be specified"));
+    }
+
+    #[test]
+    fn label_prop_rejects_property_kind() {
+        let mut col = base_column();
+        col.label_prop = Some(PropertyFile::property(SongPropertyFile::Artist));
+
+        let err = QueueTableColumns::try_from(QueueTableColumnsFile(vec![col])).unwrap_err();
+        assert!(err.to_string().contains("Properties are not supported in the label"));
+    }
+
+    #[test]
+    fn prop_style_none_stays_none() {
+        let input = PropertyFile {
+            kind: PropertyKindFileOrText::Text("x".to_string()),
+            style: None,
+            default: None,
+        };
+        let converted = input.convert().unwrap();
+        assert!(converted.style.is_none());
+    }
+
+    #[test]
+    fn label_style_none_stays_none() {
+        let input = PropertyFile {
+            kind: PropertyKindFileOrText::Text("label".to_string()),
+            style: None,
+            default: None,
+        };
+        let converted = input.convert_text_group_only().unwrap();
+        assert!(converted.style.is_none());
+    }
+
+    #[test]
+    fn replace_transform_rejects_duplicate_match_keys() {
+        let input = PropertyFile {
+            kind: PropertyKindFileOrText::Transform(TransformFile::Replace {
+                content: Box::new(PropertyFile::property(SongPropertyFile::Title)),
+                replacements: vec![
+                    ReplacementFile {
+                        r#match: "dup".to_string(),
+                        replace: PropertyFile::text("A"),
+                    },
+                    ReplacementFile {
+                        r#match: "dup".to_string(),
+                        replace: PropertyFile::text("B"),
+                    },
+                ],
+            }),
+            style: None,
+            default: None,
+        };
+
+        let err = input.convert().unwrap_err();
+        assert!(err.to_string().contains("Duplicate replacement key 'dup'"));
     }
 }

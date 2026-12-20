@@ -67,8 +67,24 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Replaced empty-result assertions in directory walk tests with explicit equality checks to satisfy `clippy::assert-is-empty` under pedantic linting
-- Block image backend now restores the cursor in the same flushed draw batch and caches truecolor capability per render pass; added regression tests for averaging, pixel bounds safety, color mode selection, and cursor restore output
+- Clippy `needless_range_loop` warnings in LRC parser stress tests by iterating over slices instead
+  of indexing with range loops
+- Queue `SortByColumn` action description now reports a one-based column number to match config input
+- Key serialization now preserves Shift-Tab semantics by formatting `BackTab` as `<S-Tab>`
+- Key config conversion tests now cover invalid queue action propagation and cross-map override/clear behavior
+- Border symbol-set library conversion now resolves inherited sets that reference other library entries (including forward references)
+- Removed unused `console-subscriber` workspace dependency to eliminate workspace manifest warnings
+- Cava gradient preprocessing now enforces a 101-color (0..=100) invariant, and zero-height gradient color lookups no longer divide by zero
+- `HeaderConfig::default()` now matches `HeaderConfigFile::default()` output, and header conversion/serde regression tests now cover empty rows, nested conversion errors, and required row sections
+- `LevelStyles::default()` now matches `LevelStylesFile::default()`, with regression tests for level mapping, modifier preservation, and invalid-style error propagation
+- `LyricsConfig::default()` now matches `LyricsConfigFile::default()`, with regression tests for field mapping and serde defaulting
+- Theme config conversion now validates header/browser column width vector lengths and reports invalid symbol style colors instead of silently ignoring them
+- Progress bar config now validates symbol vector length (must be exactly 3 or 5), aligns runtime/file defaults, and has regression coverage for invalid lengths, style errors, and `use_track_when_empty`
+- Property conversion now preserves `style: None` as `None` and rejects duplicate `Transform::Replace` match keys; added regression tests for status/property/tag conversion edge cases
+- Queue-table property conversion now preserves `style: None`, rejects duplicate replace keys, and has regression tests for width precedence/validation and label-kind restrictions
+- Scrollbar config now validates symbol vector length (must be exactly 4), aligns runtime/file defaults, and has regression coverage for invalid lengths and style conversion errors
+- Theme style parsing now accepts `none` as a reset color alias, uses explicit HEX parse error context, and has expanded regression coverage for `ToConfigOr`, color parsing edge cases, and color mapping
+- Volume slider config now aligns runtime/file defaults, clarifies optional boundary symbol docs, and adds regression tests for symbol preservation, style modifier mapping, style conversion errors, and serde defaults
 - Cava not following terminal resizes after a modal was closed while playback was paused or stopped
 - Cava and album art drawing over other panes at their old position for ~0.5s while the terminal
   is being resized

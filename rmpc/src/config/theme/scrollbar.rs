@@ -1,10 +1,10 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use ratatui::style::{Color, Style};
 use serde::{Deserialize, Serialize};
 
 use super::{StyleFile, style::ToConfigOr};
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct ScrollbarConfig {
     /// Symbols used for the scrollbar
     /// First symbol is used for the scrollbar track
@@ -12,14 +12,22 @@ pub struct ScrollbarConfig {
     /// Third symbol is used for the scrollbar up button
     /// Fourth symbol is used for the scrollbar down button
     pub symbols: [String; 4],
-    /// Fall sback to border color for foreground and default color for
+    /// Falls back to border color for foreground and default color for
     /// background
     pub track_style: Style,
-    /// Fall sback to border color for foreground and default color for
+    /// Falls back to border color for foreground and default color for
     /// background
     pub ends_style: Style,
     // Falls back to blue for foreground and default color for background
     pub thumb_style: Style,
+}
+
+impl Default for ScrollbarConfig {
+    fn default() -> Self {
+        ScrollbarConfigFile::default()
+            .into_config(Color::default())
+            .expect("Default ScrollbarConfigFile should convert successfully")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -47,6 +55,12 @@ impl Default for ScrollbarConfigFile {
 
 impl ScrollbarConfigFile {
     pub(super) fn into_config(mut self, fallback_color: Color) -> Result<ScrollbarConfig> {
+        ensure!(
+            self.symbols.len() == 4,
+            "Expected scrollbar.symbols to have exactly 4 symbols, got {}",
+            self.symbols.len()
+        );
+
         let sb_track = std::mem::take(&mut self.symbols[0]);
         let sb_thumb = std::mem::take(&mut self.symbols[1]);
         let sb_up = std::mem::take(&mut self.symbols[2]);
@@ -70,7 +84,7 @@ mod tests {
     use crate::config::theme::{
         Style,
         StyleFile,
-        scrollbar::ScrollbarConfigFile,
+        scrollbar::{ScrollbarConfig, ScrollbarConfigFile},
         style::Modifiers,
     };
 
@@ -84,6 +98,94 @@ mod tests {
         let result = input.into_config(RC::Red).unwrap().symbols;
 
         assert_eq!(result, ["a".to_owned(), "b".to_owned(), "c".to_owned(), "d".to_owned()]);
+    }
+
+    #[test_case(0; "empty")]
+    #[test_case(1; "one")]
+    #[test_case(2; "two")]
+    #[test_case(3; "three")]
+    #[test_case(5; "five")]
+    fn rejects_invalid_symbol_lengths(len: usize) {
+        let input = ScrollbarConfigFile {
+            symbols: (0..len).map(|i| i.to_string()).collect(),
+            ..Default::default()
+        };
+
+        let err = input.into_config(RC::Red).unwrap_err();
+        assert!(err.to_string().contains("exactly 4 symbols"));
+    }
+
+    #[test]
+    fn default_config_matches_default_file() {
+        let runtime_default = ScrollbarConfig::default();
+        let file_default = ScrollbarConfigFile::default().into_config(RC::Reset).unwrap();
+
+        assert_eq!(runtime_default.symbols, file_default.symbols);
+        assert_eq!(runtime_default.track_style, file_default.track_style);
+        assert_eq!(runtime_default.ends_style, file_default.ends_style);
+        assert_eq!(runtime_default.thumb_style, file_default.thumb_style);
+    }
+
+    #[test]
+    fn propagates_invalid_track_style_color() {
+        let input = ScrollbarConfigFile {
+            track_style: Some(StyleFile {
+                fg: Some("not-a-color".to_string()),
+                bg: None,
+                modifiers: None,
+            }),
+            ..Default::default()
+        };
+
+        let err = input.into_config(RC::Red).unwrap_err();
+        assert!(err.to_string().contains("Invalid color format"));
+    }
+
+    #[test]
+    fn propagates_invalid_ends_style_color() {
+        let input = ScrollbarConfigFile {
+            ends_style: Some(StyleFile {
+                fg: Some("not-a-color".to_string()),
+                bg: None,
+                modifiers: None,
+            }),
+            ..Default::default()
+        };
+
+        let err = input.into_config(RC::Red).unwrap_err();
+        assert!(err.to_string().contains("Invalid color format"));
+    }
+
+    #[test]
+    fn propagates_invalid_thumb_style_color() {
+        let input = ScrollbarConfigFile {
+            thumb_style: Some(StyleFile {
+                fg: Some("not-a-color".to_string()),
+                bg: None,
+                modifiers: None,
+            }),
+            ..Default::default()
+        };
+
+        let err = input.into_config(RC::Red).unwrap_err();
+        assert!(err.to_string().contains("Invalid color format"));
+    }
+
+    #[test]
+    fn preserves_fallback_style_contract() {
+        let fallback = RC::DarkGray;
+        let input = ScrollbarConfigFile {
+            track_style: None,
+            ends_style: None,
+            thumb_style: None,
+            ..Default::default()
+        };
+
+        let result = input.into_config(fallback).unwrap();
+
+        assert_eq!(result.track_style, Style::default().fg(fallback));
+        assert_eq!(result.ends_style, Style::default().fg(fallback));
+        assert_eq!(result.thumb_style, Style::default().fg(RC::Blue));
     }
 
     #[test_case(None,         None,         Style::default().fg(RC::Blue)                ; "uses default colors")]

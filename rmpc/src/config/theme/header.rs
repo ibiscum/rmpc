@@ -26,9 +26,17 @@ pub struct HeaderConfigRow {
     pub right: Vec<Property<PropertyKind>>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct HeaderConfig {
     pub rows: Vec<HeaderConfigRow>,
+}
+
+impl Default for HeaderConfig {
+    fn default() -> Self {
+        HeaderConfigFile::default()
+            .try_into()
+            .expect("Default HeaderConfigFile should convert successfully")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -263,5 +271,68 @@ impl TryFrom<HeaderConfigFile> for HeaderConfig {
             .try_collect()?;
 
         Ok(Self { rows })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::config::theme::{
+        properties::{PropertyFile, PropertyKindFile, PropertyKindFileOrText},
+        style::StyleFile,
+    };
+
+    #[test]
+    fn default_runtime_header_matches_default_file_header_shape() {
+        let runtime_default = HeaderConfig::default();
+        let converted_from_file: HeaderConfig = HeaderConfigFile::default().try_into().unwrap();
+
+        assert_eq!(runtime_default.rows.len(), converted_from_file.rows.len());
+        assert_eq!(runtime_default.rows[0].left.len(), converted_from_file.rows[0].left.len());
+        assert_eq!(
+            runtime_default.rows[0].center.len(),
+            converted_from_file.rows[0].center.len()
+        );
+        assert_eq!(
+            runtime_default.rows[0].right.len(),
+            converted_from_file.rows[0].right.len()
+        );
+    }
+
+    #[test]
+    fn conversion_accepts_empty_rows() {
+        let cfg = HeaderConfigFile { rows: vec![] };
+        let converted: HeaderConfig = cfg.try_into().unwrap();
+        assert!(converted.rows.is_empty());
+    }
+
+    #[test]
+    fn conversion_propagates_nested_property_errors() {
+        let cfg = HeaderConfigFile {
+            rows: vec![HeaderConfigRowFile {
+                left: vec![PropertyFile {
+                    kind: PropertyKindFileOrText::Text("x".to_string()),
+                    style: Some(StyleFile {
+                        fg: Some("definitely-not-a-color".to_string()),
+                        bg: None,
+                        modifiers: None,
+                    }),
+                    default: None,
+                }],
+                center: vec![PropertyFile::property(PropertyKindFile::Song(SongPropertyFile::Title))],
+                right: vec![],
+            }],
+        };
+
+        let err = HeaderConfig::try_from(cfg).unwrap_err();
+        assert!(err.to_string().contains("color"));
+    }
+
+    #[test]
+    fn row_deserialization_requires_all_sections() {
+        let raw = r#"{"rows":[{"left":[],"right":[]}]}"#;
+        let err = serde_json::from_str::<HeaderConfigFile>(raw).unwrap_err();
+        assert!(err.to_string().contains("center"));
     }
 }
