@@ -41,7 +41,8 @@ impl Widget for ScrollingLine<'_> {
 
         let mut acc = 0;
 
-        let mut res = String::new();
+        // When scrolling is active, rendering starts at the left edge and the
+        // moving window determines visible content.
         for StyledGrapheme { symbol, style } in self
             .line
             .styled_graphemes(Style::default())
@@ -64,8 +65,106 @@ impl Widget for ScrollingLine<'_> {
             }
 
             buf[(area.left() + x as u16, area.top())].set_symbol(symbol).set_style(style);
-            res.push_str(symbol);
             x += width;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use ratatui::{
+        buffer::Buffer,
+        layout::{Alignment, Rect},
+        text::Line,
+        widgets::Widget,
+    };
+
+    use super::ScrollingLine;
+
+    fn row_as_string(buf: &Buffer, y: u16, width: u16) -> String {
+        let mut out = String::new();
+        for x in 0..width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out
+    }
+
+    #[test]
+    fn render_handles_zero_sized_areas() {
+        let wg = ScrollingLine::builder()
+            .scroll_speed(1)
+            .align(Alignment::Left)
+            .line(Line::from("abc"))
+            .progress(Duration::from_millis(0))
+            .build();
+        let wg2 = ScrollingLine::builder()
+            .scroll_speed(1)
+            .align(Alignment::Left)
+            .line(Line::from("abc"))
+            .progress(Duration::from_millis(0))
+            .build();
+
+        wg.render(Rect::new(0, 0, 0, 1), &mut Buffer::empty(Rect::new(0, 0, 1, 1)));
+        wg2.render(Rect::new(0, 0, 1, 0), &mut Buffer::empty(Rect::new(0, 0, 1, 1)));
+    }
+
+    #[test]
+    fn non_scrolling_path_respects_alignment() {
+        let wg = ScrollingLine::builder()
+            .scroll_speed(1)
+            .align(Alignment::Right)
+            .line(Line::from("abc"))
+            .progress(Duration::from_millis(0))
+            .build();
+        let area = Rect::new(0, 0, 5, 1);
+        let mut buf = Buffer::empty(area);
+
+        wg.render(area, &mut buf);
+
+        assert_eq!(row_as_string(&buf, 0, area.width), "  abc");
+    }
+
+    #[test]
+    fn scrolling_path_advances_with_progress() {
+        let area = Rect::new(0, 0, 3, 1);
+
+        let at_start = ScrollingLine::builder()
+            .scroll_speed(1)
+            .align(Alignment::Left)
+            .line(Line::from("ABCDE"))
+            .progress(Duration::from_millis(0))
+            .build();
+        let mut start_buf = Buffer::empty(area);
+        at_start.render(area, &mut start_buf);
+
+        let advanced = ScrollingLine::builder()
+            .scroll_speed(1)
+            .align(Alignment::Left)
+            .line(Line::from("ABCDE"))
+            .progress(Duration::from_millis(1_000))
+            .build();
+        let mut advanced_buf = Buffer::empty(area);
+        advanced.render(area, &mut advanced_buf);
+
+        assert_eq!(row_as_string(&start_buf, 0, area.width), "ABC");
+        assert_eq!(row_as_string(&advanced_buf, 0, area.width), "BCD");
+    }
+
+    #[test]
+    fn scrolling_wrap_includes_separator_segment() {
+        let wg = ScrollingLine::builder()
+            .scroll_speed(1)
+            .align(Alignment::Left)
+            .line(Line::from("ABCD"))
+            .progress(Duration::from_millis(4_000))
+            .build();
+        let area = Rect::new(0, 0, 3, 1);
+        let mut buf = Buffer::empty(area);
+
+        wg.render(area, &mut buf);
+
+        assert_eq!(row_as_string(&buf, 0, area.width), " | ");
     }
 }

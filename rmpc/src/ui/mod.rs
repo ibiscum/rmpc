@@ -366,10 +366,16 @@ impl<'ui> Ui<'ui> {
                     let cmd = command.parse();
                     log::debug!("executing {cmd:?}");
 
-                    if let Ok(Args { command: Some(cmd), .. }) = cmd
-                        && ctx.work_sender.send(WorkRequest::Command(cmd)).is_err()
-                    {
-                        log::error!("Failed to send command");
+                    match cmd {
+                        Ok(Args { command: Some(cmd), .. }) => {
+                            if ctx.work_sender.send(WorkRequest::Command(cmd)).is_err() {
+                                log::error!("Failed to send command");
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            log::error!("Parse error: {err}");
+                        }
                     }
                 }
                 GlobalAction::CommandMode => {
@@ -1292,5 +1298,59 @@ impl Config {
                 .end_style(scrollbar.ends_style)
                 .thumb_style(scrollbar.thumb_style),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::style::{Color, Style};
+
+    use super::*;
+    use crate::{config::theme::level_styles::LevelStyles, shared::events::Level};
+
+    #[test]
+    fn next_screen_wraps_and_falls_back_for_unknown_tab() {
+        let mut config = Config::default();
+        config.tabs.names = vec!["One".into(), "Two".into(), "Three".into()];
+
+        assert_eq!(config.next_screen(&TabName::from("One")), TabName::from("Two"));
+        assert_eq!(config.next_screen(&TabName::from("Three")), TabName::from("One"));
+        assert_eq!(config.next_screen(&TabName::from("Missing")), TabName::from("Missing"));
+    }
+
+    #[test]
+    fn prev_screen_wraps_and_falls_back_for_unknown_tab() {
+        let mut config = Config::default();
+        config.tabs.names = vec!["One".into(), "Two".into(), "Three".into()];
+
+        assert_eq!(config.prev_screen(&TabName::from("One")), TabName::from("Three"));
+        assert_eq!(config.prev_screen(&TabName::from("Three")), TabName::from("Two"));
+        assert_eq!(config.prev_screen(&TabName::from("Missing")), TabName::from("Missing"));
+    }
+
+    #[test]
+    fn level_color_mapping_matches_expected_palette() {
+        assert_eq!(Color::from(&Level::Info), Color::Blue);
+        assert_eq!(Color::from(&Level::Warn), Color::Yellow);
+        assert_eq!(Color::from(&Level::Error), Color::Red);
+        assert_eq!(Color::from(&Level::Debug), Color::LightGreen);
+        assert_eq!(Color::from(&Level::Trace), Color::Magenta);
+    }
+
+    #[test]
+    fn level_into_style_uses_matching_level_style() {
+        let styles = LevelStyles {
+            trace: Style::default().fg(Color::Magenta),
+            debug: Style::default().fg(Color::LightGreen),
+            warn: Style::default().fg(Color::Yellow),
+            error: Style::default().fg(Color::Red),
+            info: Style::default().fg(Color::Blue),
+        };
+
+        assert_eq!(Level::Trace.into_style(&styles), styles.trace);
+        assert_eq!(Level::Debug.into_style(&styles), styles.debug);
+        assert_eq!(Level::Warn.into_style(&styles), styles.warn);
+        assert_eq!(Level::Error.into_style(&styles), styles.error);
+        assert_eq!(Level::Info.into_style(&styles), styles.info);
     }
 }

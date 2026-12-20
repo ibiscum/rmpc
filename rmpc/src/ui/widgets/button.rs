@@ -131,6 +131,14 @@ impl StatefulWidget for &mut ButtonGroup<'_> {
         };
 
         let button_count = self.buttons.len();
+        if button_count == 0 {
+            state.button_count = 0;
+            self.areas.clear();
+            return;
+        }
+        if self.areas.len() != button_count {
+            self.areas.resize(button_count, Rect::default());
+        }
         let portion_per_button = (100.0 / button_count as f32).floor() as usize;
         let constraints: Vec<Constraint> =
             (0..button_count).map(|_| Constraint::Percentage(portion_per_button as u16)).collect();
@@ -203,7 +211,7 @@ impl<'a> ButtonGroup<'a> {
 }
 
 impl ButtonGroupState {
-    pub fn button_count(&mut self) -> usize {
+    pub fn button_count(&self) -> usize {
         self.button_count
     }
 
@@ -213,7 +221,7 @@ impl ButtonGroupState {
     }
 
     pub fn select(&mut self, value: usize) {
-        self.selected = value.min(self.button_count);
+        self.selected = value.min(self.button_count.saturating_sub(1));
     }
 
     pub fn next(&mut self) {
@@ -227,6 +235,9 @@ impl ButtonGroupState {
     }
 
     pub fn prev(&mut self) {
+        if self.button_count == 0 {
+            return;
+        }
         if self.selected == 0 {
             self.selected = self.button_count.saturating_sub(1);
         } else {
@@ -240,5 +251,123 @@ impl ButtonGroupState {
 
     pub fn last(&mut self) {
         self.selected = self.button_count.saturating_sub(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{
+        buffer::Buffer,
+        layout::{Position, Rect},
+        widgets::{StatefulWidget, Widget},
+    };
+
+    use super::{Button, ButtonGroup, ButtonGroupState};
+
+    #[test]
+    fn select_clamps_to_last_valid_index() {
+        let mut state = ButtonGroupState::default();
+        state.set_button_count(3);
+
+        state.select(10);
+
+        assert_eq!(state.selected, 2);
+    }
+
+    #[test]
+    fn select_keeps_zero_when_no_buttons() {
+        let mut state = ButtonGroupState::default();
+        state.set_button_count(0);
+
+        state.select(10);
+
+        assert_eq!(state.selected, 0);
+    }
+
+    #[test]
+    fn next_and_prev_wrap_across_bounds() {
+        let mut state = ButtonGroupState::default();
+        state.set_button_count(3);
+        state.selected = 2;
+        state.next();
+        assert_eq!(state.selected, 0);
+
+        state.prev();
+        assert_eq!(state.selected, 2);
+    }
+
+    #[test]
+    fn prev_is_noop_when_no_buttons() {
+        let mut state = ButtonGroupState::default();
+        state.selected = 3;
+        state.set_button_count(0);
+
+        state.prev();
+
+        assert_eq!(state.selected, 3);
+    }
+
+    #[test]
+    fn last_sets_zero_when_no_buttons() {
+        let mut state = ButtonGroupState::default();
+        state.set_button_count(0);
+
+        state.last();
+
+        assert_eq!(state.selected, 0);
+    }
+
+    #[test]
+    fn render_with_no_buttons_is_noop_and_sets_count_zero() {
+        let mut group = ButtonGroup::default();
+        let mut state = ButtonGroupState::default();
+        state.set_button_count(5);
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+
+        StatefulWidget::render(&mut group, area, &mut buf, &mut state);
+
+        assert_eq!(state.button_count(), 0);
+        assert!(group.areas.is_empty());
+    }
+
+    #[test]
+    fn render_resizes_areas_to_match_buttons() {
+        let mut group = ButtonGroup::default()
+            .add_button(Button::default().label("A"))
+            .add_button(Button::default().label("B"));
+        group.areas = vec![Rect::default()];
+        let mut state = ButtonGroupState::default();
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+
+        StatefulWidget::render(&mut group, area, &mut buf, &mut state);
+
+        assert_eq!(group.areas.len(), 2);
+        assert_eq!(state.button_count(), 2);
+    }
+
+    #[test]
+    fn get_button_idx_at_returns_matching_index_after_render() {
+        let mut group = ButtonGroup::default()
+            .add_button(Button::default().label("A"))
+            .add_button(Button::default().label("B"));
+        let mut state = ButtonGroupState::default();
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        StatefulWidget::render(&mut group, area, &mut buf, &mut state);
+
+        assert_eq!(group.get_button_idx_at(Position::new(1, 0)), Some(0));
+        assert_eq!(group.get_button_idx_at(Position::new(19, 0)), Some(1));
+        assert_eq!(group.get_button_idx_at(Position::new(30, 0)), None);
+    }
+
+    #[test]
+    fn button_render_with_zero_height_does_not_panic() {
+        let mut button = Button::default().label("X");
+        let area = Rect::new(0, 0, 5, 0);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 5, 1));
+
+        Widget::render(&mut button, area, &mut buf);
     }
 }

@@ -66,6 +66,64 @@ All notable changes to this project will be documented in this file.
 - `rmpc-shared::Version` parsing now rejects leftover dot-separated segments (for example
   `1.2.3.4`) and has focused regression coverage for parse strictness/edge cases and display
   roundtrips.
+- Menu modal `InputSection` now has direct regression coverage for confirm/selection/mouse/close
+  state transitions, and double-click now explicitly returns the non-closing result while still
+  entering insert mode.
+- Menu modal `ListSection` now handles empty-section up/down navigation as non-handled (allowing
+  section switching), applies case-insensitive filter matching for highlight checks, and has direct
+  regression coverage for navigation/click/confirm/double-click/preferred-height behavior.
+- Menu modal helpers now normalize trimmed custom ratings before writing stickers and reject
+  whitespace-only new-playlist names; added focused regression coverage for rating/name input
+  normalization helpers.
+- Browser widget now resets hidden-column hit-test areas before each render to avoid stale mouse
+  regions, aligns preview-child viewport sizing to preview-column height, and has focused
+  regression coverage for both behaviors.
+- Button widget state handling now clamps selected index to the last valid button, safely handles
+  zero-button group renders, and resynchronizes area slots with button count; added focused
+  regression coverage for selection wrapping/clamping and render edge cases.
+- Button group state now treats `prev()` consistently with zero-button `next()` behavior (no-op),
+  exposes read-only `button_count()` access, and adds focused regression coverage for hit-testing
+  (`get_button_idx_at`) and zero-button navigation edge cases.
+- Header widget now applies base theme text style consistently across left/center/right segments,
+  and has focused regression coverage for property template text ordering plus empty-row/tiny-area
+  render safety.
+- Input widget now aligns border-focus styling with active input-buffer state, removes redundant
+  no-op area shrinking, and adds focused regression coverage for placeholder precedence, active
+  border styling, and tiny-area render safety.
+- Widgets module now has focused regression coverage for shared line-offset alignment math
+  (`get_line_offset`) across left/center/right alignment and saturation edge cases.
+- Progress bar `use_track_when_empty` now only replaces start/end symbols when progress is truly
+  empty, with added regression coverage for that contract plus zero-sized and width-one render edge
+  cases.
+- Scan-status widget now exposes a read-only `get_str(&self)` API (no unnecessary mutability), and
+  has focused regression coverage for idle state, valid spinner symbol output, and bucket-based
+  rotation behavior.
+- Scrolling-line widget now removes dead render-state accumulation, explicitly documents left-edge
+  rendering while scrolling, and adds focused regression coverage for zero-sized areas, non-scrolling
+  alignment, progress-driven scrolling, and separator wrapping.
+- Tabs widget now keeps rendered area slots synchronized when titles are replaced, aligns tab start
+  offsets to the block inner area, and reliably clears stale trailing tab hit-areas when width is
+  exhausted; added focused regression coverage for these render/layout contracts.
+- Virtualized table widget now avoids temporary in-viewport selection aliasing when the persisted
+  selected index is outside the rendered offset window, and has focused regression coverage for
+  slice virtualization plus offset/selection restoration contracts.
+- Volume widget now uses shared/clamped meter quantization for both string and render paths,
+  handles out-of-range values without slicing panics, and adds focused regression coverage for
+  boundary rendering and zero-sized area safety.
+- Browser pane mouse handling now applies double-click selection to the clicked current-row item
+  before opening, avoids preview-click fallback selection to index 0 for out-of-range rows, and
+  adds focused regression coverage for preview row index bounds handling.
+- Dir-or-song sorting tests now correctly exercise reversed modified-time ordering in the
+  non-grouped path, and adds focused regression coverage for lsinfo-to-browser conversion across
+  playlist visibility modes plus constructor/accessor invariants.
+- UI module now logs parse failures consistently for global command execution paths, and adds
+  focused regression coverage for tab cycling helpers and level color/style mappings.
+- Song-ext ellipsizing now respects the configured ellipsis symbol in narrow-width fallback and
+  handles zero-width truncation deterministically; added focused regression coverage for timestamp
+  formatting precision and ellipsize edge cases.
+- Tab-screen resize bookkeeping now keeps per-pane areas (not full-tab area) for post-resize
+  focus/navigation decisions, and adds focused regression coverage for pane adjacency/closest
+  selection filtering.
 
 ## [0.12.0] - 2026-12-06
 

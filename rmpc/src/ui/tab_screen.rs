@@ -343,7 +343,7 @@ impl TabScreen {
                     .pane_data
                     .entry(pane.id)
                     .or_insert_with(|| PaneData::new(pane.is_focusable()));
-                pane_data.area = area;
+                pane_data.area = pane_area;
                 pane_data.block_area = block_area;
                 let mut pane_instance = pane_container.get_mut(&pane.pane, ctx)?;
                 pane_call!(pane_instance, calculate_areas(pane_area, ctx))?;
@@ -428,5 +428,85 @@ impl TabScreen {
                     && data.1.block_area.overlaps_in_y(&focused_area)
             })
             .min_set_by(|a, b| a.1.area.left().cmp(&b.1.area.left()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use ratatui::layout::Rect;
+
+    use super::{PaneData, TabScreen};
+    use crate::{config::Config, shared::id};
+
+    fn screen() -> TabScreen {
+        let config = Config::default();
+        let first = config.tabs.names.first().unwrap();
+        let panes = config.tabs.tabs.get(first).unwrap().panes.clone();
+        TabScreen::new(panes).unwrap()
+    }
+
+    #[test]
+    fn panes_directly_above_filters_by_adjacency_overlap_and_focusable() {
+        let mut screen = screen();
+        screen.pane_data.clear();
+        let focused_area = Rect::new(10, 10, 10, 4);
+
+        let adjacent = id::new();
+        screen.pane_data.insert(adjacent, PaneData {
+            area: Rect::new(10, 6, 10, 4),
+            block_area: Rect::new(10, 6, 10, 4),
+            focusable: true,
+            active: std::time::Instant::now(),
+        });
+
+        let non_overlapping = id::new();
+        screen.pane_data.insert(non_overlapping, PaneData {
+            area: Rect::new(30, 6, 10, 4),
+            block_area: Rect::new(30, 6, 10, 4),
+            focusable: true,
+            active: std::time::Instant::now(),
+        });
+
+        let non_focusable = id::new();
+        screen.pane_data.insert(non_focusable, PaneData {
+            area: Rect::new(10, 6, 10, 4),
+            block_area: Rect::new(10, 6, 10, 4),
+            focusable: false,
+            active: std::time::Instant::now(),
+        });
+
+        let ids = screen.panes_directly_above(focused_area).map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(ids, vec![adjacent]);
+    }
+
+    #[test]
+    fn closest_panes_above_prefers_highest_bottom_area() {
+        let mut screen = screen();
+        screen.pane_data.clear();
+        let focused_area = Rect::new(10, 20, 10, 4);
+
+        let farther = id::new();
+        screen.pane_data.insert(farther, PaneData {
+            area: Rect::new(10, 2, 10, 4),
+            block_area: Rect::new(10, 2, 10, 4),
+            focusable: true,
+            active: std::time::Instant::now(),
+        });
+
+        let closer = id::new();
+        screen.pane_data.insert(closer, PaneData {
+            area: Rect::new(10, 12, 10, 4),
+            block_area: Rect::new(10, 12, 10, 4),
+            focusable: true,
+            active: std::time::Instant::now(),
+        });
+
+        let result = screen
+            .closest_panes_above(focused_area)
+            .into_iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        assert_eq!(result, vec![closer]);
     }
 }

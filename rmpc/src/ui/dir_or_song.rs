@@ -469,11 +469,16 @@ mod ordtest {
     };
 
     use itertools::Itertools;
-    use rmpc_mpd::commands::{Song, metadata_tag::MetadataTag};
+    use rmpc_mpd::commands::{
+        Song,
+        lsinfo::{Dir, LsInfoEntry, Playlist},
+        metadata_tag::MetadataTag,
+    };
 
-    use super::DirOrSong;
+    use super::{DirOrSong, LsInfoEntryExt};
     use crate::{
         config::{
+            ShowPlaylistsMode,
             sort_mode::{SortMode, SortOptions},
             theme::properties::SongProperty,
         },
@@ -769,7 +774,7 @@ mod ordtest {
         let sort = SortOptions {
             mode: SortMode::ModifiedTime,
             group_by_type: false,
-            reverse: false,
+            reverse: true,
             ignore_leading_the: false,
             fold_case: true,
         };
@@ -789,12 +794,12 @@ mod ordtest {
 
         dbg!(&result);
         assert_equivalent(&result, &[
-            song("a", &[]),
-            dir("b"),
-            song("c", &[]),
-            dir("d"),
-            song("e", &[]),
             dir("f"),
+            song("e", &[]),
+            dir("d"),
+            song("c", &[]),
+            dir("b"),
+            song("a", &[]),
         ]);
     }
 
@@ -1031,5 +1036,105 @@ mod ordtest {
         assert!(!DirOrSong::playlist_name_only(".Trash-1000".to_string()).is_hidden_dir(&hidden));
         // Empty blacklist hides nothing.
         assert!(!dir(".Trash-1000").is_hidden_dir(&[]));
+    }
+
+    #[test]
+    fn into_dir_or_song_applies_playlist_visibility_modes() {
+        let last_modified = "2024-10-30T00:04:26Z".parse().unwrap();
+        let root_playlist = || {
+            LsInfoEntry::Playlist(Playlist {
+                name: "root.m3u".to_string(),
+                full_path: "root.m3u".to_string(),
+                last_modified,
+            })
+        };
+        let nested_playlist = || {
+            LsInfoEntry::Playlist(Playlist {
+                name: "nested.m3u".to_string(),
+                full_path: "folder/nested.m3u".to_string(),
+                last_modified,
+            })
+        };
+
+        assert_eq!(root_playlist().into_dir_or_song(ShowPlaylistsMode::None), None);
+        assert_eq!(nested_playlist().into_dir_or_song(ShowPlaylistsMode::None), None);
+
+        assert!(root_playlist().into_dir_or_song(ShowPlaylistsMode::All).is_some());
+        assert!(nested_playlist().into_dir_or_song(ShowPlaylistsMode::All).is_some());
+
+        assert_eq!(root_playlist().into_dir_or_song(ShowPlaylistsMode::NonRoot), None);
+        assert!(nested_playlist()
+            .into_dir_or_song(ShowPlaylistsMode::NonRoot)
+            .is_some());
+    }
+
+    #[test]
+    fn helper_constructors_and_accessors_keep_expected_fields() {
+        let item = DirOrSong::name_only("Music".to_string());
+        assert_eq!(item.dir_name_or_file(), "Music");
+        match item {
+            DirOrSong::Dir { display_name, playlist, metadata, .. } => {
+                assert!(display_name.is_none());
+                assert!(!playlist);
+                assert!(metadata.is_empty());
+            }
+            DirOrSong::Song(_) => panic!("expected dir variant"),
+        }
+
+        let display = DirOrSong::name_display_name_only("Folder".to_string(), "Shown".to_string());
+        assert_eq!(display.dir_name_or_file(), "Folder");
+
+        let metadata = HashMap::from([(String::from("k"), String::from("v"))]);
+        let with_metadata = DirOrSong::name_display_name_with_metadata(
+            "Meta".to_string(),
+            "MetaShown".to_string(),
+            metadata.clone(),
+        );
+        match with_metadata {
+            DirOrSong::Dir { metadata: m, display_name, .. } => {
+                assert_eq!(display_name.as_deref(), Some("MetaShown"));
+                assert_eq!(m, metadata);
+            }
+            DirOrSong::Song(_) => panic!("expected dir variant"),
+        }
+
+        let playlist = DirOrSong::playlist_name_only("PL".to_string());
+        match playlist {
+            DirOrSong::Dir { playlist, .. } => assert!(playlist),
+            DirOrSong::Song(_) => panic!("expected dir variant"),
+        }
+    }
+
+    #[test]
+    fn into_dir_or_song_maps_dirs_and_songs() {
+        let last_modified = "2024-10-30T00:04:26Z".parse().unwrap();
+        let dir = LsInfoEntry::Dir(Dir {
+            name: "Albums".to_string(),
+            full_path: "Albums".to_string(),
+            last_modified,
+        });
+        let raw_song = Song {
+            id: new_id(),
+            file: "Albums/song.flac".to_string(),
+            duration: Some(Duration::from_secs(1)),
+            metadata: HashMap::new(),
+            last_modified,
+            added: None,
+        };
+        let song = LsInfoEntry::File(raw_song.clone());
+
+        assert!(matches!(
+            dir.into_dir_or_song(ShowPlaylistsMode::All),
+            Some(DirOrSong::Dir {
+                name,
+                full_path,
+                playlist: false,
+                ..
+            }) if name == "Albums" && full_path == "Albums"
+        ));
+        assert_eq!(
+            song.into_dir_or_song(ShowPlaylistsMode::All),
+            Some(DirOrSong::Song(raw_song))
+        );
     }
 }
