@@ -46,7 +46,7 @@ flate2 = { version = "1.1.8" }
 flexi_logger = "0.31.8"
 image = { version = "0.25.9", default-features = false, features = ["bmp", "dds", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 md5 = { version = "0.8.0" }
-mlua = { version = "0.11.6", features = ["lua55", "vendored", "anyhow", "serde", "async", "send"]}
+mlua = { version = "0.12.3", features = ["lua55", "vendored", "anyhow", "serde", "async", "send"]}
 notify-debouncer-full = "0.7.0"
 parking_lot = { version = "0.12.5", features = [] }
 ratatui = { version = "0.30.0", features = ["all-widgets"] }
