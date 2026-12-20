@@ -224,14 +224,14 @@ impl Section for ListSection {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use ratatui::layout::{Position, Rect};
+    use ratatui::{layout::{Position, Rect}, style::Style};
     use rstest::rstest;
 
     use super::{ListSection, ListSectionArea, Section};
     use crate::{ctx::Ctx, tests::fixtures::ctx};
 
     fn section_with_items() -> ListSection {
-        let mut section = ListSection::new(Default::default());
+        let mut section = ListSection::new(Style::default());
         section
             .add_item("first", |_| Ok(()))
             .add_item("second", |_| Ok(()))
@@ -242,13 +242,13 @@ mod tests {
 
     #[test]
     fn down_returns_false_for_empty_section() {
-        let mut section = ListSection::new(Default::default());
+        let mut section = ListSection::new(Style::default());
         assert!(!section.down());
     }
 
     #[test]
     fn up_returns_false_for_empty_section() {
-        let mut section = ListSection::new(Default::default());
+        let mut section = ListSection::new(Style::default());
         assert!(!section.up());
     }
 

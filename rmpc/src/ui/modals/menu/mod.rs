@@ -571,10 +571,20 @@ mod tests {
 
     #[test]
     fn parse_validated_rating_trims_and_validates() {
-        assert_eq!(parse_validated_rating(" 5 ", 1, 10).unwrap(), "5");
+        assert_eq!(
+            parse_validated_rating(" 5 ", 1, 10).expect("expected valid rating after trimming"),
+            "5"
+        );
         assert!(parse_validated_rating("x", 1, 10).is_err());
-        assert_eq!(parse_validated_rating("0", 1, 10).unwrap_err(), "min");
-        assert_eq!(parse_validated_rating("11", 1, 10).unwrap_err(), "max");
+        assert_eq!(
+            parse_validated_rating("0", 1, 10).expect_err("expected below-min rating to fail"),
+            "min"
+        );
+        assert_eq!(
+            parse_validated_rating("11", 1, 10)
+                .expect_err("expected above-max rating to fail"),
+            "max"
+        );
     }
 
     #[test]

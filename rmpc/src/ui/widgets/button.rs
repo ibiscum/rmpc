@@ -286,9 +286,8 @@ mod tests {
 
     #[test]
     fn next_and_prev_wrap_across_bounds() {
-        let mut state = ButtonGroupState::default();
+        let mut state = ButtonGroupState { selected: 2, ..Default::default() };
         state.set_button_count(3);
-        state.selected = 2;
         state.next();
         assert_eq!(state.selected, 0);
 
@@ -298,8 +297,7 @@ mod tests {
 
     #[test]
     fn prev_is_noop_when_no_buttons() {
-        let mut state = ButtonGroupState::default();
-        state.selected = 3;
+        let mut state = ButtonGroupState { selected: 3, ..Default::default() };
         state.set_button_count(0);
 
         state.prev();
@@ -328,7 +326,7 @@ mod tests {
         StatefulWidget::render(&mut group, area, &mut buf, &mut state);
 
         assert_eq!(state.button_count(), 0);
-        assert!(group.areas.is_empty());
+        assert_eq!(group.areas.len(), 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "rmpc-mpd"
-version = "0.0.1"
+version = "0.0.2-ibiscum.1"
 description = "MPD client library used by rmpc and rmpcd"
 edition.workspace = true
 license.workspace = true

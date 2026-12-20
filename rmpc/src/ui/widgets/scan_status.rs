@@ -39,15 +39,21 @@ mod tests {
     #[test]
     fn returns_known_loading_char_when_scanning() {
         let status = ScanStatus::new(Some(Instant::now()));
-        let got = status.get_str().unwrap();
+        let got = status
+            .get_str()
+            .expect("expected loading char while scanning");
         assert!(DEFAULT_LOADING_CHARS.contains(&got));
     }
 
     #[test]
     fn rotates_with_elapsed_time_buckets() {
-        let start = Instant::now().checked_sub(Duration::from_millis(250)).unwrap();
+        let start = Instant::now()
+            .checked_sub(Duration::from_millis(250))
+            .expect("expected valid instant when subtracting 250ms");
         let status = ScanStatus::new(Some(start));
-        let got = status.get_str().unwrap();
+        let got = status
+            .get_str()
+            .expect("expected loading char while scanning");
 
         assert_eq!(got, DEFAULT_LOADING_CHARS[1]);
     }

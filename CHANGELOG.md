@@ -124,6 +124,8 @@ All notable changes to this project will be documented in this file.
 - Tab-screen resize bookkeeping now keeps per-pane areas (not full-tab area) for post-resize
   focus/navigation decisions, and adds focused regression coverage for pane adjacency/closest
   selection filtering.
+- Bumped `rmpc-mpd` crate version to `0.0.2-ibiscum.1` and aligned workspace dependency metadata
+  so `rmpc` continues compiling against the updated local crate version.
 
 ## [0.12.0] - 2026-12-06
 

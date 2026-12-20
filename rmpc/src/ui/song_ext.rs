@@ -746,8 +746,10 @@ mod tests {
     #[rstest]
     fn as_line_ellipsized_uses_configured_ellipsis_when_too_narrow(ctx: crate::ctx::Ctx) {
         let song = song("very/long/track.flac", None);
-        let mut symbols = SymbolsConfig::default();
-        symbols.ellipsis = "~~~".to_string();
+        let symbols = SymbolsConfig {
+            ellipsis: "~~~".to_string(),
+            ..SymbolsConfig::default()
+        };
         let format = Property {
             kind: PropertyKindOrText::Property(SongProperty::File),
             style: None,
@@ -788,6 +790,6 @@ mod tests {
             )
             .expect("ellipsized line should be returned");
 
-        assert!(line.spans.is_empty());
+        assert_eq!(line.spans.len(), 0);
     }
 }
