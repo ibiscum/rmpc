@@ -193,9 +193,10 @@ impl CavaThemeFile {
                         .sorted_by_key(|x| x.0)
                         .tuple_windows()
                         .fold(HashMap::new(), |mut acc, ((a_key, a_val), (b_key, b_val))| {
-                            if b_key - a_key == 0 {
-                                // range only includes start and end, simply
-                                // include them in the map
+                            if b_key == a_key {
+                                // Keys come from a HashMap and are unique, so
+                                // this branch should be unreachable. Keep it
+                                // defensive and include the endpoints.
                                 acc.insert(a_key, CrosstermColor::Rgb {
                                     r: a_val.0,
                                     g: a_val.1,
@@ -227,8 +228,8 @@ impl CavaThemeFile {
                         .collect_vec();
 
                     ensure!(
-                        cs.len() >= 100,
-                        "Something went wrong when precalculating gradient, expected at least 100 colors, got {}. Please report this issue along with your config.",
+                        cs.len() >= 101,
+                        "Something went wrong when precalculating gradient, expected at least 101 colors, got {}. Please report this issue along with your config.",
                         cs.len()
                     );
                     CavaColor::Gradient(cs)
@@ -248,7 +249,11 @@ impl CavaColor {
                 *cs.get_or_last(y).expect("Rows should have at least one element")
             }
             CavaColor::Gradient(cs) => {
-                let perc = (y as f64 / height as f64 * 100.0).round() as usize;
+                let perc = if height == 0 {
+                    0
+                } else {
+                    (y as f64 / height as f64 * 100.0).round() as usize
+                };
                 *cs.get_or_last(perc).expect("Gradient should have at least 100 elements")
             }
         }
@@ -284,4 +289,116 @@ where
         )));
     }
     Ok(v)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::collections::HashMap;
+
+    use crossterm::style::Color as CrosstermColor;
+    use ratatui::style::Color as RatatuiColor;
+
+    use super::{CavaColor, CavaColorFile, CavaThemeFile, Orientation};
+
+    #[test]
+    fn gradient_inserts_bounds_and_builds_101_colors() {
+        let theme = CavaThemeFile {
+            bar_symbols: vec!['a', 'b'],
+            inverted_bar_symbols: vec!['x', 'y'],
+            inverted_bar_as_mask: false,
+            bg_color: None,
+            bar_color: CavaColorFile::Gradient(HashMap::from([
+                (20, "#000000".to_string()),
+                (80, "#ffffff".to_string()),
+            ])),
+            bar_spacing: 1,
+            bar_width: 1,
+            orientation: Orientation::Bottom,
+        };
+
+        let config = theme.into_config(None).unwrap();
+        let CavaColor::Gradient(colors) = config.bar_color else {
+            panic!("expected gradient");
+        };
+        assert_eq!(colors.len(), 101);
+    }
+
+    #[test]
+    fn gradient_rejects_keys_above_100() {
+        let theme = CavaThemeFile {
+            bar_symbols: vec!['a'],
+            inverted_bar_symbols: vec!['x'],
+            inverted_bar_as_mask: false,
+            bg_color: None,
+            bar_color: CavaColorFile::Gradient(HashMap::from([
+                (0, "#000000".to_string()),
+                (101, "#ffffff".to_string()),
+            ])),
+            bar_spacing: 1,
+            bar_width: 1,
+            orientation: Orientation::Bottom,
+        };
+
+        let err = theme.into_config(None).unwrap_err();
+        assert!(err.to_string().contains("Gradient keys must be in the range 0-100"));
+    }
+
+    #[test]
+    fn gradient_rejects_non_hex_or_rgb_colors() {
+        let theme = CavaThemeFile {
+            bar_symbols: vec!['a'],
+            inverted_bar_symbols: vec!['x'],
+            inverted_bar_as_mask: false,
+            bg_color: None,
+            bar_color: CavaColorFile::Gradient(HashMap::from([
+                (0, "blue".to_string()),
+                (100, "#ffffff".to_string()),
+            ])),
+            bar_spacing: 1,
+            bar_width: 1,
+            orientation: Orientation::Bottom,
+        };
+
+        let err = theme.into_config(None).unwrap_err();
+        assert!(err.to_string().contains("Gradient colors must be hex or RGB colors"));
+    }
+
+    #[test]
+    fn symbol_width_is_applied_to_bar_symbols() {
+        let theme = CavaThemeFile {
+            bar_symbols: vec!['#'],
+            inverted_bar_symbols: vec!['*'],
+            inverted_bar_as_mask: false,
+            bg_color: None,
+            bar_color: CavaColorFile::Single("#ffffff".to_string()),
+            bar_spacing: 1,
+            bar_width: 3,
+            orientation: Orientation::Bottom,
+        };
+
+        let config = theme.into_config(Some(RatatuiColor::Black)).unwrap();
+        assert_eq!(config.bar_symbols, vec!["###".to_string()]);
+        assert_eq!(config.inverted_bar_symbols, vec!["***".to_string()]);
+    }
+
+    #[test]
+    fn gradient_get_color_handles_zero_height() {
+        let gradient =
+            CavaColor::Gradient((0..=100).map(|_| CrosstermColor::Blue).collect::<Vec<_>>());
+        assert_eq!(gradient.get_color(42, 0), CrosstermColor::Blue);
+    }
+
+    #[test]
+    fn rows_variant_requires_non_empty_via_deserializer() {
+        let err = serde_json::from_str::<CavaColorFile>(r#"{"Rows":[]}"#).unwrap_err();
+        assert!(err.to_string().contains("Expected at least 1 element"));
+    }
+
+    #[test]
+    fn gradient_variant_requires_at_least_two_entries_via_deserializer() {
+        let err =
+            serde_json::from_str::<CavaColorFile>(r##"{"Gradient":{"0":"#000000"}}"##).unwrap_err();
+        assert!(err.to_string().contains("Expected at least 2 elements"));
+    }
 }

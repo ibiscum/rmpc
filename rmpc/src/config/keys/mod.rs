@@ -17,10 +17,6 @@ use actions::{CommonActionFile, GlobalActionFile, QueueActionsFile};
 pub use key::Key;
 use serde::{Deserialize, Serialize};
 
-#[cfg(debug_assertions)]
-#[cfg(not(debug_assertions))]
-#[cfg(debug_assertions)]
-use crate::config::keys::actions::CopyContentsFile;
 use crate::config::keys::{
     actions::{
         CopyContentFile,
@@ -293,6 +289,7 @@ mod tests {
     use crate::config::keys::{
         CommonAction,
         GlobalAction,
+        KeySequence,
         QueueActions,
         actions::{CommonActionFile, GlobalActionFile, QueueActionsFile},
     };
@@ -368,5 +365,90 @@ mod tests {
         let result: KeyConfig = input.try_into().unwrap();
 
         assert_eq!(result, default);
+    }
+
+    #[test]
+    fn conversion_propagates_queue_action_errors() {
+        let input = KeyConfigFile {
+            clear: true,
+            global: HashMap::new(),
+            navigation: HashMap::new(),
+            queue: HashMap::from([(
+                Key { key: KeyCode::Char('x'), modifiers: KeyModifiers::NONE }.into(),
+                QueueActionsFile::SortByColumn(0),
+            )]),
+            #[cfg(debug_assertions)]
+            logs: HashMap::new(),
+        };
+
+        let err = KeyConfig::try_from(input).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Column index for SortByColumn must be 1 or higher"
+        );
+    }
+
+    #[test]
+    fn without_clearing_queue_override_removes_global_and_navigation_defaults() {
+        let input = KeyConfigFile {
+            clear: false,
+            global: HashMap::new(),
+            navigation: HashMap::new(),
+            queue: HashMap::from([(
+                Key { key: KeyCode::Char('q'), modifiers: KeyModifiers::NONE }.into(),
+                QueueActionsFile::Play,
+            )]),
+            #[cfg(debug_assertions)]
+            logs: HashMap::new(),
+        };
+
+        let result = KeyConfig::try_from(input).unwrap();
+        let key_q: KeySequence =
+            Key { key: KeyCode::Char('q'), modifiers: KeyModifiers::NONE }.into();
+
+        assert_eq!(result.queue.get(&key_q), Some(&QueueActions::Play));
+        assert!(!result.global.contains_key(&key_q));
+        assert!(!result.navigation.contains_key(&key_q));
+    }
+
+    #[test]
+    fn without_clearing_navigation_override_removes_queue_default() {
+        let input = KeyConfigFile {
+            clear: false,
+            global: HashMap::new(),
+            navigation: HashMap::from([(
+                Key { key: KeyCode::Char('d'), modifiers: KeyModifiers::NONE }.into(),
+                CommonActionFile::Up,
+            )]),
+            queue: HashMap::new(),
+            #[cfg(debug_assertions)]
+            logs: HashMap::new(),
+        };
+
+        let result = KeyConfig::try_from(input).unwrap();
+        let key_d: KeySequence =
+            Key { key: KeyCode::Char('d'), modifiers: KeyModifiers::NONE }.into();
+
+        assert_eq!(result.navigation.get(&key_d), Some(&CommonAction::Up));
+        assert!(!result.queue.contains_key(&key_d));
+    }
+
+    #[test]
+    fn clear_true_keeps_cross_map_key_overlap_from_input() {
+        let key_enter: KeySequence =
+            Key { key: KeyCode::Enter, modifiers: KeyModifiers::NONE }.into();
+        let input = KeyConfigFile {
+            clear: true,
+            global: HashMap::from([(key_enter.clone(), GlobalActionFile::Quit)]),
+            navigation: HashMap::from([(key_enter.clone(), CommonActionFile::Confirm)]),
+            queue: HashMap::from([(key_enter.clone(), QueueActionsFile::Play)]),
+            #[cfg(debug_assertions)]
+            logs: HashMap::new(),
+        };
+
+        let result = KeyConfig::try_from(input).unwrap();
+        assert_eq!(result.global.get(&key_enter), Some(&GlobalAction::Quit));
+        assert_eq!(result.navigation.get(&key_enter), Some(&CommonAction::Confirm));
+        assert_eq!(result.queue.get(&key_enter), Some(&QueueActions::Play));
     }
 }
