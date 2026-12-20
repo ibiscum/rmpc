@@ -13,6 +13,8 @@ on:
       - "CONTRIBUTING.md"
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   repo_dispatch:
     runs-on: ubuntu-latest
