@@ -124,8 +124,12 @@ where
 
     pub fn insert_or_append(&mut self, path: Path, items: Vec<T>) {
         if let Some(existing) = self.dirs.get_mut(&path) {
+            let was_empty = existing.items.is_empty();
             existing.items.extend(items);
             existing.state.set_content_len(Some(existing.items.len()));
+            if was_empty && !existing.items.is_empty() {
+                existing.state.select(Some(0), 0);
+            }
         } else {
             let mut new_state = DirState::default();
             if !items.is_empty() {
@@ -196,7 +200,6 @@ where
 
 #[cfg(test)]
 mod tests {
-
     mod new {
         use ratatui::widgets::ListState;
 
@@ -371,6 +374,114 @@ mod tests {
             assert!(stack.select_path(&["b", "d", "b/d/2"].into(), 0));
 
             assert_eq!(stack.current().state.viewport_len(), Some(7));
+        }
+    }
+
+    mod insert_or_append {
+        use ratatui::widgets::ListState;
+
+        use crate::ui::dirstack::{DirStack, Path};
+
+        #[test]
+        fn selects_first_when_appending_to_existing_empty_dir() {
+            let mut stack: DirStack<String, ListState> = DirStack::new(Vec::new());
+            stack.insert(Path::from(["a"]), Vec::new());
+
+            stack.insert_or_append(Path::from(["a"]), vec!["x".to_owned(), "y".to_owned()]);
+
+            let dir = stack.get(&Path::from(["a"])).expect("dir should exist");
+            assert_eq!(dir.selected_idx(), Some(0));
+            assert_eq!(dir.items, vec!["x".to_owned(), "y".to_owned()]);
+        }
+
+        #[test]
+        fn keeps_selection_when_appending_to_existing_non_empty_dir() {
+            let mut stack: DirStack<String, ListState> = DirStack::new(Vec::new());
+            stack.insert(Path::from(["a"]), vec!["x".to_owned()]);
+            stack
+                .get_ensure(Path::from(["a"]))
+                .state
+                .select(Some(0), 0);
+
+            stack.insert_or_append(Path::from(["a"]), vec!["y".to_owned(), "z".to_owned()]);
+
+            let dir = stack.get(&Path::from(["a"])).expect("dir should exist");
+            assert_eq!(dir.selected_idx(), Some(0));
+            assert_eq!(dir.items, vec!["x".to_owned(), "y".to_owned(), "z".to_owned()]);
+        }
+
+        #[test]
+        fn creates_missing_path_with_first_selected() {
+            let mut stack: DirStack<String, ListState> = DirStack::new(Vec::new());
+
+            stack.insert_or_append(Path::from(["a"]), vec!["x".to_owned()]);
+
+            let dir = stack.get(&Path::from(["a"])).expect("dir should exist");
+            assert_eq!(dir.selected_idx(), Some(0));
+            assert_eq!(dir.items, vec!["x".to_owned()]);
+        }
+    }
+
+    mod helper_methods {
+        use std::collections::BTreeSet;
+
+        use ratatui::widgets::ListState;
+
+        use crate::ui::dirstack::{DirStack, Path};
+
+        #[test]
+        fn get_ensure_creates_missing_dir() {
+            let mut stack: DirStack<String, ListState> = DirStack::new(Vec::new());
+            stack.get_ensure(Path::from(["a"]));
+
+            assert!(stack.get(&Path::from(["a"])).is_some());
+        }
+
+        #[test]
+        fn contained_paths_and_entries_include_inserted_paths() {
+            let mut stack: DirStack<String, ListState> = DirStack::new(vec!["root".to_owned()]);
+            stack.insert(Path::from(["a"]), vec!["x".to_owned()]);
+
+            let paths = stack.contained_paths().cloned().collect::<BTreeSet<_>>();
+            assert!(paths.contains(&Path::new()));
+            assert!(paths.contains(&Path::from(["a"])));
+
+            let entry_paths = stack.entries().map(|(p, _)| p.clone()).collect::<BTreeSet<_>>();
+            assert_eq!(entry_paths, paths);
+        }
+
+        #[test]
+        fn next_and_next_mut_and_next_dir_items_follow_selected_path() {
+            let mut stack: DirStack<String, ListState> =
+                DirStack::new(vec!["a".to_owned(), "b".to_owned()]);
+            stack.insert(Path::from(["b"]), vec!["b1".to_owned(), "b2".to_owned()]);
+            stack.current_mut().select_idx(1, 0);
+
+            assert_eq!(stack.next().expect("next should exist").items, vec!["b1", "b2"]);
+            assert_eq!(stack.next_dir_items().expect("next dir items should exist").len(), 2);
+
+            stack
+                .next_mut()
+                .expect("next mutable dir should exist")
+                .items
+                .push("b3".to_owned());
+            assert_eq!(stack.next().expect("next should exist").items.len(), 3);
+        }
+
+        #[test]
+        fn previous_mut_updates_parent_after_enter() {
+            let mut stack: DirStack<String, ListState> = DirStack::new(vec!["a".to_owned()]);
+            stack.insert(Path::from(["a"]), vec!["x".to_owned()]);
+            stack.current_mut().select_idx(0, 0);
+            stack.enter();
+
+            stack
+                .previous_mut()
+                .expect("previous should exist")
+                .items
+                .push("b".to_owned());
+
+            assert_eq!(stack.get(&Path::new()).expect("root should exist").items, vec!["a", "b"]);
         }
     }
 }

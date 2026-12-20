@@ -327,8 +327,12 @@ impl<T: ScrollingState> DirState<T> {
     }
 
     pub fn select(&mut self, idx: Option<usize>, scrolloff: usize) {
-        let content_len = self.content_len.unwrap_or_default();
-        let idx = idx.map(|idx| idx.min(content_len.saturating_sub(1)));
+        let idx = match (idx, self.content_len) {
+            (Some(_), Some(0)) => None,
+            (Some(idx), Some(content_len)) => Some(idx.min(content_len - 1)),
+            (Some(idx), None) => Some(idx),
+            (None, _) => None,
+        };
         self.inner.select_scrolling(idx);
         self.apply_scrolloff(scrolloff);
 
@@ -681,6 +685,17 @@ mod tests {
 
             assert_eq!(subject.get_selected(), Some(0));
         }
+
+        #[test]
+        fn non_wrapping_stays_on_last_item() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(10));
+            subject.select(Some(9), 0);
+
+            subject.next(0, false);
+
+            assert_eq!(subject.get_selected(), Some(9));
+        }
     }
 
     mod prev {
@@ -739,6 +754,17 @@ mod tests {
             subject.prev(0, true);
 
             assert_eq!(subject.get_selected(), Some(9));
+        }
+
+        #[test]
+        fn non_wrapping_stays_on_first_item() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(10));
+            subject.select(Some(0), 0);
+
+            subject.prev(0, false);
+
+            assert_eq!(subject.get_selected(), Some(0));
         }
     }
 
@@ -822,7 +848,7 @@ mod tests {
         }
 
         #[test]
-        fn goes_forward_by_half_viewport() {
+        fn goes_back_by_half_viewport() {
             let mut subject: DirState<ListState> = DirState::default();
             subject.set_content_len(Some(20));
             subject.set_viewport_len(Some(10));
@@ -846,6 +872,40 @@ mod tests {
         }
     }
 
+    mod next_prev_viewport {
+        use ratatui::widgets::ListState;
+
+        use crate::ui::dirstack::DirState;
+
+        #[test]
+        fn next_viewport_moves_by_viewport_and_caps_at_last_item() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(20));
+            subject.set_viewport_len(Some(10));
+            subject.select(Some(8), 0);
+
+            subject.next_viewport(0);
+            assert_eq!(subject.get_selected(), Some(18));
+
+            subject.next_viewport(0);
+            assert_eq!(subject.get_selected(), Some(19));
+        }
+
+        #[test]
+        fn prev_viewport_moves_by_viewport_and_caps_at_first_item() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(20));
+            subject.set_viewport_len(Some(10));
+            subject.select(Some(18), 0);
+
+            subject.prev_viewport(0);
+            assert_eq!(subject.get_selected(), Some(8));
+
+            subject.prev_viewport(0);
+            assert_eq!(subject.get_selected(), Some(0));
+        }
+    }
+
     mod select {
 
         use ratatui::widgets::ListState;
@@ -860,6 +920,70 @@ mod tests {
             subject.select(Some(150), 0);
 
             assert_eq!(subject.get_selected(), Some(99));
+        }
+
+        #[test]
+        fn selecting_with_zero_content_keeps_selection_none() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(0));
+
+            subject.select(Some(0), 0);
+
+            assert_eq!(subject.get_selected(), None);
+        }
+    }
+
+    mod scroll_to {
+        use ratatui::widgets::ListState;
+
+        use crate::ui::dirstack::DirState;
+
+        #[test]
+        fn sets_offset_from_percentage() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(100));
+            subject.set_viewport_len(Some(10));
+            subject.select(Some(50), 0);
+
+            subject.scroll_to(0.5, 0);
+
+            assert_eq!(subject.offset(), 45);
+        }
+
+        #[test]
+        fn does_nothing_when_dimensions_are_unknown() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(100));
+            subject.select(Some(50), 0);
+
+            subject.scroll_to(0.5, 0);
+
+            assert_eq!(subject.offset(), 0);
+            assert_eq!(subject.get_selected(), Some(50));
+        }
+    }
+
+    mod get_at_rendered_row {
+        use ratatui::widgets::ListState;
+
+        use crate::ui::dirstack::DirState;
+
+        #[test]
+        fn returns_index_for_visible_row() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(10));
+            subject.set_offset(3);
+
+            assert_eq!(subject.get_at_rendered_row(2), Some(5));
+        }
+
+        #[test]
+        fn returns_none_for_empty_space_after_content() {
+            let mut subject: DirState<ListState> = DirState::default();
+            subject.set_content_len(Some(5));
+            subject.set_offset(3);
+
+            assert_eq!(subject.get_at_rendered_row(2), None);
         }
     }
 

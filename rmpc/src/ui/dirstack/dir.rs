@@ -236,11 +236,9 @@ where
     }
 
     pub fn remove_all_marked(&mut self) {
-        for i in 0..self.items.len() {
-            if self.state.marked.contains(&i) {
-                self.items.remove(i);
-                self.state.remove(i);
-            }
+        let marked = self.state.marked.iter().copied().rev().collect::<Vec<_>>();
+        for idx in marked {
+            self.remove(idx);
         }
     }
 
@@ -539,11 +537,28 @@ mod tests {
         }
     }
 
+    mod remove_all_marked {
+        use super::create_subject;
+
+        #[test]
+        fn removes_all_marked_including_adjacent() {
+            let mut subject = create_subject();
+            subject.state.mark(1);
+            subject.state.mark(2);
+            subject.state.mark(4);
+
+            subject.remove_all_marked();
+
+            assert_eq!(subject.items, vec!["a".to_owned(), "d".to_owned()]);
+            assert!(subject.marked().is_empty());
+        }
+    }
+
     mod jump_next_matching {
         use super::*;
 
         #[rstest]
-        fn jumps_by_half_viewport(ctx: Ctx) {
+        fn jumps_to_next_matching_items(ctx: Ctx) {
             let mut val: Dir<String, ListState> = Dir {
                 items: vec!["aa", "ab", "c", "ad"].into_iter().map(ToOwned::to_owned).collect(),
                 ..Default::default()
@@ -560,13 +575,47 @@ mod tests {
             val.jump_next_matching(&[], &ctx);
             assert_eq!(val.state.get_selected(), Some(3));
         }
+
+        #[rstest]
+        fn keeps_selection_when_filter_is_inactive(ctx: Ctx) {
+            let mut val = create_subject();
+            val.state.select(Some(2), 0);
+
+            val.jump_next_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(2));
+        }
+
+        #[rstest]
+        fn keeps_selection_when_nothing_is_selected(ctx: Ctx) {
+            let mut val = create_subject();
+            val.set_filter_active(true);
+            val.state.select(None, 0);
+            ctx.input.set_buffer("a".to_string(), val.filter_buffer_id);
+
+            val.jump_next_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), None);
+        }
+
+        #[rstest]
+        fn keeps_selection_when_no_match_is_found(ctx: Ctx) {
+            let mut val = create_subject();
+            val.set_filter_active(true);
+            val.state.select(Some(2), 0);
+            ctx.input.set_buffer("zzz".to_string(), val.filter_buffer_id);
+
+            val.jump_next_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(2));
+        }
     }
 
     mod jump_previous_matching {
         use super::*;
 
         #[rstest]
-        fn jumps_by_half_viewport(ctx: Ctx) {
+        fn jumps_to_previous_matching_items(ctx: Ctx) {
             let mut val: Dir<String, ListState> = Dir {
                 items: vec!["aa", "ab", "c", "ad", "padding"]
                     .into_iter()
@@ -585,6 +634,82 @@ mod tests {
 
             val.jump_previous_matching(&[], &ctx);
             assert_eq!(val.state.get_selected(), Some(1));
+        }
+
+        #[rstest]
+        fn keeps_selection_when_filter_is_inactive(ctx: Ctx) {
+            let mut val = create_subject();
+            val.state.select(Some(2), 0);
+
+            val.jump_previous_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(2));
+        }
+
+        #[rstest]
+        fn keeps_selection_when_nothing_is_selected(ctx: Ctx) {
+            let mut val = create_subject();
+            val.set_filter_active(true);
+            val.state.select(None, 0);
+            ctx.input.set_buffer("a".to_string(), val.filter_buffer_id);
+
+            val.jump_previous_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), None);
+        }
+
+        #[rstest]
+        fn keeps_selection_when_no_match_is_found(ctx: Ctx) {
+            let mut val = create_subject();
+            val.set_filter_active(true);
+            val.state.select(Some(2), 0);
+            ctx.input.set_buffer("zzz".to_string(), val.filter_buffer_id);
+
+            val.jump_previous_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(2));
+        }
+    }
+
+    mod jump_first_matching {
+        use super::*;
+
+        #[rstest]
+        fn jumps_to_first_matching_item(ctx: Ctx) {
+            let mut val: Dir<String, ListState> = Dir {
+                items: vec!["x", "ab", "a", "ax"].into_iter().map(ToOwned::to_owned).collect(),
+                ..Default::default()
+            };
+            val.state.set_content_and_viewport_len(val.items.len(), 2);
+            val.state.select(Some(3), 0);
+            val.set_filter_active(true);
+            ctx.input.set_buffer("a".to_string(), val.filter_buffer_id);
+
+            val.jump_first_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(1));
+        }
+
+        #[rstest]
+        fn keeps_selection_when_filter_is_inactive(ctx: Ctx) {
+            let mut val = create_subject();
+            val.state.select(Some(2), 0);
+
+            val.jump_first_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(2));
+        }
+
+        #[rstest]
+        fn keeps_selection_when_no_match_is_found(ctx: Ctx) {
+            let mut val = create_subject();
+            val.set_filter_active(true);
+            val.state.select(Some(2), 0);
+            ctx.input.set_buffer("zzz".to_string(), val.filter_buffer_id);
+
+            val.jump_first_matching(&[], &ctx);
+
+            assert_eq!(val.state.get_selected(), Some(2));
         }
     }
 }

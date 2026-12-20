@@ -54,3 +54,56 @@ impl Actions {
         if let Actions::Logs(action) = self { Some(action) } else { None }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::config::keys::{CommonAction, GlobalAction, QueueActions};
+
+    use super::Actions;
+
+    #[test]
+    fn from_global_action_creates_global_variant() {
+        let action = Actions::from(GlobalAction::Quit);
+        assert!(matches!(action, Actions::Global(GlobalAction::Quit)));
+    }
+
+    #[test]
+    fn from_common_action_creates_common_variant() {
+        let action = Actions::from(CommonAction::Down);
+        assert!(matches!(action, Actions::Common(CommonAction::Down)));
+    }
+
+    #[test]
+    fn from_queue_action_creates_queue_variant() {
+        let action = Actions::from(QueueActions::Play);
+        assert!(matches!(action, Actions::Queue(QueueActions::Play)));
+    }
+
+    #[test]
+    fn accessors_return_some_only_for_matching_variant() {
+        let global = Actions::from(GlobalAction::Quit);
+        assert!(global.as_global().is_some());
+        assert!(global.as_common().is_none());
+        assert!(global.as_queue().is_none());
+
+        let common = Actions::from(CommonAction::Down);
+        assert!(common.as_global().is_none());
+        assert!(common.as_common().is_some());
+        assert!(common.as_queue().is_none());
+
+        let queue = Actions::from(QueueActions::Play);
+        assert!(queue.as_global().is_none());
+        assert!(queue.as_common().is_none());
+        assert!(queue.as_queue().is_some());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn logs_variant_roundtrips_with_accessor() {
+        use crate::config::keys::LogsActions;
+
+        let action = Actions::from(LogsActions::Clear);
+        assert!(matches!(action, Actions::Logs(LogsActions::Clear)));
+        assert!(action.as_logs().is_some());
+    }
+}

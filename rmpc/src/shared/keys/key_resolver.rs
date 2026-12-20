@@ -247,6 +247,27 @@ mod test {
     }
 
     #[test]
+    fn new_propagates_timeout_values_from_config() {
+        let mut cfg = Config::default();
+        cfg.normal_timeout_ms = 321;
+        cfg.insert_timeout_ms = 654;
+
+        let resolver = KeyResolver::new(&cfg);
+        assert_eq!(resolver.normal_timeout, Duration::from_millis(321));
+        assert_eq!(resolver.insert_timeout, Duration::from_millis(654));
+    }
+
+    #[rstest]
+    fn buffer_to_string_reflects_buffer_content(ctx: Ctx) {
+        let resolver = resolver();
+
+        resolver.handle_key_event(k('g'), &ctx);
+        resolver.handle_key_event(k('a'), &ctx);
+
+        assert_eq!(resolver.buffer_to_string(), "ga");
+    }
+
+    #[test]
     fn traverse_exact_on_leaf() {
         let resolver = resolver();
         let res = resolver.traverse(&[k('x')], &resolver.normal_root);
@@ -463,6 +484,38 @@ mod test {
         match app_event_channel.1.recv_timeout(Duration::from_millis(300)) {
             Err(RecvTimeoutError::Timeout) => {}
             other => panic!("expected Timeout, got {other:?}"),
+        }
+    }
+
+    #[rstest]
+    fn stale_timeout_after_newer_exact_key_is_noop(
+        app_event_channel: (Sender<AppEvent>, Receiver<AppEvent>),
+        work_request_channel: (Sender<WorkRequest>, Receiver<WorkRequest>),
+        client_request_channel: (Sender<ClientRequest>, Receiver<ClientRequest>),
+    ) {
+        let ctx = ctx(app_event_channel.clone(), work_request_channel, client_request_channel);
+        let resolver = resolver();
+
+        // Ambiguous key schedules timeout.
+        resolver.handle_key_event(k('g'), &ctx);
+        // Mismatch clears buffer and should effectively cancel pending action.
+        resolver.handle_key_event(k('z'), &ctx);
+        // New exact key should execute immediately.
+        resolver.handle_key_event(k('x'), &ctx);
+
+        match app_event_channel.1.recv_timeout(Duration::from_millis(150)) {
+            Ok(AppEvent::ActionResolved(ActionEvent { actions, .. })) => match actions.as_slice() {
+                [Actions::Common(CommonAction::Up)] => {}
+                _ => panic!("expected ActionResolved(Up), got {actions:?}"),
+            },
+            other => panic!("expected ActionResolved(Up), got {other:?}"),
+        }
+
+        // Simulate stale timeout arriving later. It must not emit anything.
+        resolver.handle_timeout(&ctx);
+        match app_event_channel.1.recv_timeout(Duration::from_millis(200)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            other => panic!("expected no event from stale timeout, got {other:?}"),
         }
     }
 

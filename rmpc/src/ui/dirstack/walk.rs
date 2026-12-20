@@ -294,6 +294,21 @@ mod test {
     }
 
     #[test]
+    fn walk_called_on_root_file_yields_only_that_file() {
+        let stack = DirStack::<DirOrSong, ListState>::new(vec![
+            DirOrSong::name_only("dirA".to_owned()),
+            song("song1"),
+            DirOrSong::name_only("dirB".to_owned()),
+            song("song2"),
+        ]);
+        let item = stack.current().items.get(1).unwrap();
+
+        let result = item.walk(&stack, stack.path().to_owned()).collect_vec();
+
+        assert_eq!(result, vec![&song("song1")]);
+    }
+
+    #[test]
     fn walk_called_on_empty_dir_yields_no_songs() {
         let mut stack = DirStack::<DirOrSong, ListState>::new(vec![
             DirOrSong::name_only("dirA".to_owned()),
@@ -356,5 +371,36 @@ mod test {
             &song("songA1b"),
             &song("songA2"),
         ]);
+    }
+
+    #[test]
+    fn walk_skips_unloaded_subdir_and_continues_with_siblings() {
+        let stack = DirStack::<DirOrSong, ListState>::new(vec![
+            DirOrSong::name_only("dirA".to_owned()),
+            song("song1"),
+            song("song2"),
+        ]);
+
+        let result = stack.walk_current().collect_vec();
+
+        assert_eq!(result, vec![&song("song1"), &song("song2")]);
+    }
+
+    #[test]
+    fn walk_current_from_subdir_only_yields_current_subtree() {
+        let mut stack = DirStack::<DirOrSong, ListState>::new(vec![
+            DirOrSong::name_only("dirA".to_owned()),
+            song("song1"),
+            DirOrSong::name_only("dirB".to_owned()),
+            song("song2"),
+        ]);
+        stack.insert(["dirA"].into(), vec![song("songA1"), song("songA2")]);
+        stack.insert(["dirB"].into(), vec![song("songB1"), song("songB2")]);
+        stack.current_mut().select_idx(2, 0);
+        stack.enter();
+
+        let result = stack.walk_current().collect_vec();
+
+        assert_eq!(result, vec![&song("songB1"), &song("songB2")]);
     }
 }

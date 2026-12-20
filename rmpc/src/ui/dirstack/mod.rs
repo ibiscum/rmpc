@@ -192,7 +192,8 @@ impl DirStackItem for DirOrSong {
     fn format(&self, format: &[Property<SongProperty>], sep: &str, ctx: &Ctx) -> String {
         match self {
             DirOrSong::Dir { name, display_name, .. } => {
-                display_name.as_ref().unwrap_or(name).clone()
+                let name = display_name.as_ref().unwrap_or(name);
+                if name.is_empty() { "Untitled".to_string() } else { name.clone() }
             }
             DirOrSong::Song(s) => <Song as DirStackItem>::format(s, format, sep, ctx),
         }
@@ -325,6 +326,94 @@ impl ScrollingState for ListState {
 
     fn set_offset(&mut self, value: usize) {
         *self.offset_mut() = value;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use ratatui::{
+        style::{Color, Style},
+        widgets::{ListState, TableState},
+    };
+    use rstest::rstest;
+
+    use super::{DirOrSong, DirStackItem, ScrollingState, marker_style, song_style};
+    use crate::tests::fixtures::ctx;
+
+    #[rstest]
+    fn marker_style_prefers_current_over_filter(mut ctx: crate::ctx::Ctx) {
+        let expected = {
+            let config = std::sync::Arc::make_mut(&mut ctx.config);
+            config.theme.symbols.marker_style = Some(Style::default().fg(Color::Blue));
+            config.theme.symbols.marker_current_style = Some(Style::default().fg(Color::Red));
+            config.theme.symbols.marker_highlighted_style = Some(Style::default().fg(Color::Green));
+            config
+                .theme
+                .symbols
+                .marker_style
+                .unwrap_or_default()
+                .patch(config.theme.symbols.marker_current_style.unwrap_or_default())
+        };
+        let style = marker_style(&ctx, true, true);
+        assert_eq!(style, expected);
+    }
+
+    #[rstest]
+    fn song_style_uses_highlight_when_not_current(mut ctx: crate::ctx::Ctx) {
+        let expected = {
+            let config = std::sync::Arc::make_mut(&mut ctx.config);
+            config.theme.symbols.song_style = Some(Style::default().fg(Color::Blue));
+            config.theme.symbols.song_current_style = Some(Style::default().fg(Color::Red));
+            config.theme.symbols.song_highlighted_style = Some(Style::default().fg(Color::Green));
+            config
+                .theme
+                .symbols
+                .song_style
+                .unwrap_or_default()
+                .patch(config.theme.symbols.song_highlighted_style.unwrap_or_default())
+        };
+        let style = song_style(&ctx, false, true);
+        assert_eq!(style, expected);
+    }
+
+    #[rstest]
+    fn dir_or_song_format_uses_untitled_for_empty_dir_name(ctx: crate::ctx::Ctx) {
+        let item = DirOrSong::Dir {
+            name: String::new(),
+            display_name: None,
+            full_path: String::new(),
+            last_modified: jiff::Timestamp::now(),
+            playlist: false,
+            metadata: HashMap::new(),
+        };
+
+        let formatted = item.format(&[], " / ", &ctx);
+
+        assert_eq!(formatted, "Untitled");
+    }
+
+    #[test]
+    fn scrolling_state_list_adapter_round_trips_selection_and_offset() {
+        let mut state = ListState::default();
+
+        <ListState as ScrollingState>::select_scrolling(&mut state, Some(2));
+        <ListState as ScrollingState>::set_offset(&mut state, 3);
+
+        assert_eq!(<ListState as ScrollingState>::get_selected_scrolling(&state), Some(2));
+        assert_eq!(<ListState as ScrollingState>::offset(&state), 3);
+    }
+
+    #[test]
+    fn scrolling_state_table_adapter_round_trips_selection_and_offset() {
+        let mut state = TableState::default();
+
+        <TableState as ScrollingState>::select_scrolling(&mut state, Some(4));
+        <TableState as ScrollingState>::set_offset(&mut state, 1);
+
+        assert_eq!(<TableState as ScrollingState>::get_selected_scrolling(&state), Some(4));
+        assert_eq!(<TableState as ScrollingState>::offset(&state), 1);
     }
 }
 

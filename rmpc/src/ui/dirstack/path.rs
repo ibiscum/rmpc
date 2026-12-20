@@ -96,3 +96,62 @@ impl<const N: usize> From<[&str; N]> for Path {
         res
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Path;
+
+    #[test]
+    fn from_str_keeps_input_as_single_segment() {
+        let path = Path::from("a/b");
+
+        assert_eq!(path.as_slice(), ["a/b"]);
+    }
+
+    #[test]
+    fn from_array_creates_multiple_segments() {
+        let path = Path::from(["a", "b"]);
+
+        assert_eq!(path.as_slice(), ["a", "b"]);
+    }
+
+    #[test]
+    fn join_returns_new_path_without_mutating_original() {
+        let original = Path::from(["a"]);
+        let joined = original.join("b");
+
+        assert_eq!(original.as_slice(), ["a"]);
+        assert_eq!(joined.as_slice(), ["a", "b"]);
+    }
+
+    #[test]
+    fn join_chaining_preserves_segment_order() {
+        let path = Path::new().join("a").join("b").join("c");
+
+        assert_eq!(path.as_slice(), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn starts_with_handles_empty_equal_and_mismatch_cases() {
+        let path = Path::from(["a", "b"]);
+
+        assert!(path.starts_with(&Path::new()));
+        assert!(path.starts_with(&Path::from(["a", "b"])));
+        assert!(!path.starts_with(&Path::from(["a", "b", "c"])));
+        assert!(!path.starts_with(&Path::from(["a", "c"])));
+    }
+
+    #[test]
+    fn display_joins_segments_with_slashes() {
+        let path = Path::from(["a", "b", "c"]);
+
+        assert_eq!(path.to_string(), "a/b/c");
+    }
+
+    #[test]
+    fn display_of_empty_path_is_empty_string() {
+        let path = Path::new();
+
+        assert_eq!(path.to_string(), "");
+    }
+}
