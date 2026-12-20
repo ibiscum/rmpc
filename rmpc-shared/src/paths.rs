@@ -15,6 +15,113 @@ pub fn home_dir() -> Option<PathBuf> {
     ENV.var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)
 }
 
+#[cfg(all(test, feature = "test-impl"))]
+mod tests {
+    use std::{
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use crate::{env::ENV, paths::*};
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time should move forward")
+            .as_nanos();
+        std::env::temp_dir().join(format!("rmpc-shared-{label}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn top_level_dirs_respect_env_and_fallbacks() {
+        let _lock = ENV.lock();
+        ENV.clear();
+
+        let root = unique_temp_dir("dirs");
+        let cfg = root.join("cfg");
+        let data = root.join("data");
+        let cache = root.join("cache");
+        let runtime = root.join("runtime");
+        let home = root.join("home");
+
+        ENV.set("XDG_CONFIG_HOME", cfg.to_string_lossy().to_string());
+        ENV.set("XDG_DATA_HOME", data.to_string_lossy().to_string());
+        ENV.set("XDG_CACHE_HOME", cache.to_string_lossy().to_string());
+        ENV.set("XDG_RUNTIME_DIR", runtime.to_string_lossy().to_string());
+        ENV.set("HOME", home.to_string_lossy().to_string());
+
+        assert_eq!(home_dir(), Some(home.clone()));
+        assert_eq!(config_dir(), Some(cfg.clone()));
+        assert_eq!(data_dir(), Some(data.clone()));
+        assert_eq!(cache_dir(), Some(cache.clone()));
+        assert_eq!(runtime_dir(), Some(runtime.clone()));
+        assert_eq!(rmpc_config_dir(), Some(cfg.join("rmpc")));
+        assert_eq!(rmpcd_config_dir(), Some(cfg.join("rmpcd")));
+        assert_eq!(rmpcd_data_dir(), Some(data.join("rmpcd")));
+        assert_eq!(rmpcd_cache_dir(), Some(cache.join("rmpcd")));
+    }
+
+    #[test]
+    fn config_paths_prefers_cli_arg_and_otherwise_uses_standard_locations() {
+        let _lock = ENV.lock();
+        ENV.clear();
+
+        let cli = PathBuf::from("/tmp/custom.ron");
+        assert_eq!(config_paths(Some(&cli)), vec![cli]);
+
+        let root = unique_temp_dir("config-paths");
+        let cfg = root.join("cfg");
+        let home = root.join("home");
+        ENV.set("XDG_CONFIG_HOME", cfg.to_string_lossy().to_string());
+        ENV.set("HOME", home.to_string_lossy().to_string());
+
+        let paths = config_paths(None);
+        assert_eq!(paths[0], cfg.join("rmpc").join(CONFIG_NAME));
+        assert_eq!(paths[1], home.join(CRATE_NAME).join(CONFIG_NAME));
+    }
+
+    #[test]
+    fn standard_config_dir_check_uses_canonicalized_parent() {
+        let _lock = ENV.lock();
+        ENV.clear();
+
+        let root = unique_temp_dir("standard-cfg");
+        let cfg = root.join("cfg");
+        let standard_dir = cfg.join("rmpc");
+        let candidate_parent = standard_dir.join("nested");
+        let outside_parent = root.join("outside");
+        std::fs::create_dir_all(&candidate_parent).expect("candidate dir should be created");
+        std::fs::create_dir_all(&outside_parent).expect("outside dir should be created");
+        ENV.set("XDG_CONFIG_HOME", cfg.to_string_lossy().to_string());
+        ENV.set("HOME", root.join("home").to_string_lossy().to_string());
+
+        assert!(is_in_standard_config_dir(&candidate_parent.join("config.ron")));
+        assert!(!is_in_standard_config_dir(&outside_parent.join("config.ron")));
+    }
+
+    #[test]
+    fn theme_paths_are_ordered_and_include_expanded_name() {
+        let _lock = ENV.lock();
+        ENV.clear();
+        ENV.set("HOME", "/home/some_user");
+
+        let config_path = Path::new("/tmp/rmpc/config.ron");
+        let paths = theme_paths(None, config_path, "~/theme");
+
+        assert_eq!(paths[0], PathBuf::from("/tmp/rmpc/themes/~/theme.ron"));
+        assert_eq!(paths[1], PathBuf::from("/tmp/rmpc/themes/~/theme"));
+        assert_eq!(paths[2], PathBuf::from("/tmp/rmpc/~/theme.ron"));
+        assert_eq!(paths[3], PathBuf::from("/tmp/rmpc/~/theme"));
+        assert_eq!(paths[4], PathBuf::from("/home/some_user/theme"));
+    }
+
+    #[test]
+    #[should_panic(expected = "Expected config path to have parent directory")]
+    fn theme_paths_panics_when_config_path_has_no_parent() {
+        let _ = theme_paths(None, Path::new(""), "theme");
+    }
+}
+
 pub fn config_dir() -> Option<PathBuf> {
     ENV.var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -89,7 +196,7 @@ pub fn is_in_standard_config_dir(path: &Path) -> bool {
 }
 
 /// # Panics
-/// Panics if the config path doesn't have a parent directory
+/// Panics if `config_path` has no parent directory.
 pub fn theme_paths(
     cli_arg_theme: Option<&Path>,
     config_path: &Path,
@@ -122,6 +229,14 @@ pub mod utils {
 
     use crate::env::ENV;
 
+    /// Expands `$VAR` and `~` segments and validates that the resulting path is absolute.
+    ///
+    /// Returns:
+    /// - `Ok(Some(path))` when expansion succeeds and `path` is absolute,
+    /// - `Err(...)` when the input is not valid UTF-8 or expansion yields a non-absolute path.
+    ///
+    /// The `Option` in the return type is preserved for API compatibility with existing callers.
+    /// Current behavior always returns `Some(...)` on success.
     pub fn absolute_env_var_expand_path(inp: &Path) -> Result<Option<PathBuf>> {
         let path_str = inp.to_str().ok_or_else(|| anyhow!("Invalid path: '{}'", inp.display()))?;
         let expanded = env_var_expand(path_str);
@@ -263,9 +378,9 @@ pub mod utils {
         #[test_case("$NOT_SET", "$NOT_SET")]
         #[test_case("no/$NOT_SET/path", "no/$NOT_SET/path")]
         #[test_case("basic/path", "basic/path")]
-        // NOTE: current implementation only expands vars that are the entire
-        // part. This is different from how shells do it, but I can't
-        // think of a use case for it in paths
+        // NOTE: the current implementation expands only segments that are
+        // exactly `$VAR`. This differs from shell-style expansion, but is
+        // intentional for path-segment based expansion.
         // #[test_case("no$HOME$VALUE", "no/home/some_userpath")]
         fn env_var_expansion(input: &str, expected: &str) {
             let _lock = ENV.lock();

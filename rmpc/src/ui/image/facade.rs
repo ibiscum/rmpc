@@ -288,7 +288,7 @@ mod tests {
         facade.show(vec![1, 2, 3], &ctx).unwrap();
         facade.show(vec![4, 5, 6], &ctx).unwrap();
 
-        assert!(facade.request_queue.is_empty());
+        assert_eq!(facade.request_queue.as_slice(), &[]);
         assert!(facade.current_album_art.is_some());
         assert!(facade.is_showing);
     }
@@ -307,7 +307,7 @@ mod tests {
 
         facade.hide_if_moved(Rect::new(1, 0, 10, 10), &ctx).unwrap();
         assert!(!facade.is_showing);
-        assert!(facade.request_queue.is_empty());
+        assert_eq!(facade.request_queue.as_slice(), &[]);
     }
 
     #[rstest]

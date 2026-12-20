@@ -70,3 +70,43 @@ impl Env {
         self.lock.lock().unwrap()
     }
 }
+
+#[cfg(all(test, feature = "test-impl"))]
+mod tests {
+    use super::ENV;
+
+    #[test]
+    fn var_and_var_os_reflect_present_and_missing_keys() {
+        let _lock = ENV.lock();
+        ENV.clear();
+        ENV.set("KEY", "value");
+
+        assert_eq!(ENV.var("KEY").ok().as_deref(), Some("value"));
+        assert_eq!(ENV.var_os("KEY").as_deref(), Some(std::ffi::OsStr::new("value")));
+        assert!(ENV.var("MISSING").is_err());
+        assert!(ENV.var_os("MISSING").is_none());
+    }
+
+    #[test]
+    fn remove_and_clear_delete_values() {
+        let _lock = ENV.lock();
+        ENV.clear();
+        ENV.set("A", "1");
+        ENV.set("B", "2");
+
+        ENV.remove("A");
+        assert!(ENV.var("A").is_err());
+        assert_eq!(ENV.var("B").ok().as_deref(), Some("2"));
+
+        ENV.clear();
+        assert!(ENV.var("B").is_err());
+    }
+
+    #[test]
+    fn lock_allows_serialized_mutation_scope() {
+        let _guard = ENV.lock();
+        ENV.clear();
+        ENV.set("LOCKED", "ok");
+        assert_eq!(ENV.var("LOCKED").ok().as_deref(), Some("ok"));
+    }
+}

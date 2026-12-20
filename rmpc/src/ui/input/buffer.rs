@@ -1413,7 +1413,7 @@ mod test {
 
             let spans = input.as_spans(Some(">"), 2_usize, Style::default(), false);
 
-            assert!(spans.is_empty());
+            assert_eq!(spans.len(), 0);
             assert_eq!(input.visible_slice, 0..0);
         }
 

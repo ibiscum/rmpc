@@ -53,6 +53,19 @@ All notable changes to this project will be documented in this file.
   helper behavior used by debug/startup paths.
 - Build script artifact directory resolution now returns explicit I/O errors instead of panicking
   on missing manifest parent paths, and man/completion generation reuses that shared helper.
+- `rmpc-shared` env abstraction now has direct `test-impl` regression coverage for `var`/`var_os`,
+  `remove`/`clear`, and lock-scoped mutation behavior.
+- `rmpc-shared` path helpers now have direct `test-impl` regression coverage for XDG/home
+  resolution, config path selection, canonicalized standard-config-dir checks, and `theme_paths`
+  ordering/panic contract.
+- `rmpc-shared` path helper docs/comments were clarified for `theme_paths` panic conditions and
+  `absolute_env_var_expand_path` return semantics, without behavior changes.
+- `rmpc-shared` string extension helpers now have direct regression coverage for regex escaping
+  semantics, UTF-8 lossy conversion behavior (valid/invalid/empty input), and in-place trailing
+  whitespace trimming (including Unicode whitespace).
+- `rmpc-shared::Version` parsing now rejects leftover dot-separated segments (for example
+  `1.2.3.4`) and has focused regression coverage for parse strictness/edge cases and display
+  roundtrips.
 
 ## [0.12.0] - 2026-12-06
 

@@ -63,3 +63,75 @@ impl CharExt for char {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CharExt, StringExt};
+
+    #[test]
+    fn escape_regex_chars_escapes_all_configured_special_chars() {
+        let specials = ['\\', '.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$', '#', '&', '-', '~'];
+        for ch in specials {
+            let input = ch.to_string();
+            assert_eq!(input.escape_regex_chars(), format!("\\{ch}"));
+        }
+    }
+
+    #[test]
+    fn escape_regex_chars_leaves_non_special_chars_unchanged() {
+        let input = String::from("aZ0_é");
+        assert_eq!(input.escape_regex_chars(), "aZ0_é");
+    }
+
+    #[test]
+    fn char_regex_special_matrix_is_stable() {
+        assert!('\\'.is_regex_special_char());
+        assert!('~'.is_regex_special_char());
+        assert!('#'.is_regex_special_char());
+        assert!('-'.is_regex_special_char());
+
+        assert!(!'a'.is_regex_special_char());
+        assert!(!'0'.is_regex_special_char());
+        assert!(!'_'.is_regex_special_char());
+        assert!(!' '.is_regex_special_char());
+    }
+
+    #[test]
+    fn from_utf8_lossy_as_owned_preserves_valid_utf8() {
+        let got = String::from_utf8_lossy_as_owned("hello-é".as_bytes().to_vec());
+        assert_eq!(got, "hello-é");
+    }
+
+    #[test]
+    fn from_utf8_lossy_as_owned_replaces_invalid_utf8() {
+        let got = String::from_utf8_lossy_as_owned(vec![b'f', b'o', 0x80, b'o']);
+        assert_eq!(got, "fo�o");
+    }
+
+    #[test]
+    fn from_utf8_lossy_as_owned_handles_empty_input() {
+        let got = String::from_utf8_lossy_as_owned(Vec::new());
+        assert_eq!(got, "");
+    }
+
+    #[test]
+    fn trim_end_in_place_removes_trailing_whitespace_only() {
+        let mut s = String::from("  hello \n\t");
+        s.trim_end_in_place();
+        assert_eq!(s, "  hello");
+    }
+
+    #[test]
+    fn trim_end_in_place_is_noop_without_trailing_whitespace() {
+        let mut s = String::from("hello");
+        s.trim_end_in_place();
+        assert_eq!(s, "hello");
+    }
+
+    #[test]
+    fn trim_end_in_place_handles_unicode_whitespace() {
+        let mut s = String::from("value\u{2003}");
+        s.trim_end_in_place();
+        assert_eq!(s, "value");
+    }
+}

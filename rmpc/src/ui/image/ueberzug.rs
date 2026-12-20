@@ -264,7 +264,7 @@ impl UeberzugSocket {
         CreateData { x, y, width, height, path }: CreateData,
     ) -> Result<()> {
         self.0
-            .write_all(add_image_payload(pid, CreateData { x, y, width, height, path }).as_bytes())?;
+            .write_all(add_image_payload(pid, CreateData { path, width, height, x, y }).as_bytes())?;
         self.0.write_all(b"\n")?;
         Ok(())
     }

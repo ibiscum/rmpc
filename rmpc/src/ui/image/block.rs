@@ -354,6 +354,6 @@ mod tests {
         let mut backend = Block;
         let mut output = Vec::new();
         backend.hide(&mut output, Rect::new(0, 0, 2, 1), Some(Color::Black)).unwrap();
-        assert!(!output.is_empty());
+        assert_ne!(output, [] as [u8; 0]);
     }
 }
