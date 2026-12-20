@@ -191,7 +191,16 @@ async fn read_body(lua: &Lua, result: &Table, raw: bool) -> mlua::Result<Option<
 
 fn set_error(result: &Table, host: &str, context: &str, e: reqwest::Error) -> mlua::Result<()> {
     let e = e.without_url();
-    warn!(host = %host, "{context}: {e}");
+    warn!(
+        host = %host,
+        status = e.status().map(|status| status.as_u16()),
+        is_connect = e.is_connect(),
+        is_timeout = e.is_timeout(),
+        is_request = e.is_request(),
+        is_body = e.is_body(),
+        is_decode = e.is_decode(),
+        "{context}"
+    );
 
     if result.contains_key("error")? {
         return Ok(());

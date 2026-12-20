@@ -330,6 +330,59 @@ impl ScrollingState for ListState {
 }
 
 #[cfg(test)]
+impl DirStackItem for String {
+    fn as_path(&self) -> &str {
+        self
+    }
+
+    fn is_file(&self) -> bool {
+        true
+    }
+
+    fn to_file_preview(&self, _ctx: &Ctx) -> Vec<PreviewGroup> {
+        Vec::new()
+    }
+
+    fn matches(&self, _: &[Property<SongProperty>], _ctx: &Ctx, filter: &str) -> bool {
+        self.to_lowercase().contains(&filter.to_lowercase())
+    }
+
+    fn to_list_item<'a>(
+        &self,
+        _song_format: &[Property<SongProperty>],
+        ctx: &Ctx,
+        is_marked: bool,
+        _is_current: bool,
+        matches_filter: bool,
+        _additional_content: Option<String>,
+    ) -> ListItem<'a> {
+        let config = &ctx.config;
+        let marker_style = if matches_filter {
+            config.theme.symbols.marker_highlighted_style
+        } else {
+            config.theme.symbols.marker_style
+        }
+        .unwrap_or(config.theme.highlighted_item_style);
+        let marker_span = if is_marked {
+            Span::styled(config.theme.symbols.marker.clone(), marker_style)
+        } else {
+            Span::from(" ".repeat(config.theme.symbols.marker.chars().count()))
+        };
+
+        if matches_filter {
+            ListItem::new(Line::from(vec![marker_span, Span::from(self.clone())]))
+                .style(config.theme.highlighted_item_style)
+        } else {
+            ListItem::new(Line::from(vec![marker_span, Span::from(self.clone())]))
+        }
+    }
+
+    fn format(&self, _format: &[Property<SongProperty>], _sep: &str, _ctx: &Ctx) -> String {
+        self.clone()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
@@ -414,58 +467,5 @@ mod tests {
 
         assert_eq!(<TableState as ScrollingState>::get_selected_scrolling(&state), Some(4));
         assert_eq!(<TableState as ScrollingState>::offset(&state), 1);
-    }
-}
-
-#[cfg(test)]
-impl DirStackItem for String {
-    fn as_path(&self) -> &str {
-        self
-    }
-
-    fn is_file(&self) -> bool {
-        true
-    }
-
-    fn to_file_preview(&self, _ctx: &Ctx) -> Vec<PreviewGroup> {
-        Vec::new()
-    }
-
-    fn matches(&self, _: &[Property<SongProperty>], _ctx: &Ctx, filter: &str) -> bool {
-        self.to_lowercase().contains(&filter.to_lowercase())
-    }
-
-    fn to_list_item<'a>(
-        &self,
-        _song_format: &[Property<SongProperty>],
-        ctx: &Ctx,
-        is_marked: bool,
-        _is_current: bool,
-        matches_filter: bool,
-        _additional_content: Option<String>,
-    ) -> ListItem<'a> {
-        let config = &ctx.config;
-        let marker_style = if matches_filter {
-            config.theme.symbols.marker_highlighted_style
-        } else {
-            config.theme.symbols.marker_style
-        }
-        .unwrap_or(config.theme.highlighted_item_style);
-        let marker_span = if is_marked {
-            Span::styled(config.theme.symbols.marker.clone(), marker_style)
-        } else {
-            Span::from(" ".repeat(config.theme.symbols.marker.chars().count()))
-        };
-
-        if matches_filter {
-            ListItem::new(Line::from(vec![marker_span, Span::from(self.clone())]))
-                .style(config.theme.highlighted_item_style)
-        } else {
-            ListItem::new(Line::from(vec![marker_span, Span::from(self.clone())]))
-        }
-    }
-
-    fn format(&self, _format: &[Property<SongProperty>], _sep: &str, _ctx: &Ctx) -> String {
-        self.clone()
     }
 }

@@ -248,9 +248,11 @@ mod test {
 
     #[test]
     fn new_propagates_timeout_values_from_config() {
-        let mut cfg = Config::default();
-        cfg.normal_timeout_ms = 321;
-        cfg.insert_timeout_ms = 654;
+        let cfg = Config {
+            normal_timeout_ms: 321,
+            insert_timeout_ms: 654,
+            ..Config::default()
+        };
 
         let resolver = KeyResolver::new(&cfg);
         assert_eq!(resolver.normal_timeout, Duration::from_millis(321));

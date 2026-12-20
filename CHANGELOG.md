@@ -20,6 +20,8 @@ All notable changes to this project will be documented in this file.
 - `DirStack::insert_or_append` now selects the first item when appending into an existing empty
   directory that becomes non-empty, matching `insert` selection behavior.
 - `DirState::select` now keeps selection as `None` when content length is explicitly zero.
+- Lua HTTP error logging in `rmpcd` now records structured transport/status metadata without logging
+  raw reqwest error text, preventing accidental query-string leakage in logs.
 
 ## [0.12.0] - 2026-12-06
 
