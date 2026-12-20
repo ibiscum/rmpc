@@ -43,13 +43,14 @@ fn handle_work_request(
     config: &CliConfig,
     ytdlp: Option<&YtDlp>,
 ) -> Result<WorkDone> {
+    const YTDLP_CACHE_DIR_ERROR: &str = "Youtube support requires 'cache_dir' to be configured";
+
     match request {
         WorkRequest::Command(command) => {
             let callback = command.execute(config)?; // TODO log
-            try_skip!(
-                client_tx.send(ClientRequest::Command(QueryCmd { callback })),
-                "Failed to send client request to complete command"
-            );
+            client_tx
+                .send(ClientRequest::Command(QueryCmd { callback }))
+                .map_err(|err| anyhow::anyhow!("Failed to send client request to complete command: {err}"))?;
             Ok(WorkDone::None)
         }
         WorkRequest::IndexSingleLrc { path } => {
@@ -58,9 +59,7 @@ fn handle_work_request(
         }
         WorkRequest::ResizeImage(fn_once) => Ok(WorkDone::ImageResized { data: fn_once() }),
         WorkRequest::SearchYt { query, kind, limit, interactive, position } => {
-            if ytdlp.is_none() {
-                anyhow::bail!("Youtube support requires 'cache_dir' to be configured")
-            }
+            require_ytdlp(ytdlp, YTDLP_CACHE_DIR_ERROR)?;
 
             let limit = if interactive { limit } else { 1 };
             let items = YtDlp::search(kind, &query, limit)?;
@@ -72,7 +71,7 @@ fn handle_work_request(
                 return Ok(WorkDone::YtDlpDownloaded {
                     id,
                     result: Err(YtDlpDownloadError::InvalidConfig(
-                        "Youtube support requires 'cache_dir' to be configured",
+                        YTDLP_CACHE_DIR_ERROR,
                     )),
                 });
             };
@@ -81,9 +80,7 @@ fn handle_work_request(
             Ok(WorkDone::YtDlpDownloaded { id, result })
         }
         WorkRequest::YtDlpResolvePlaylist { playlist } => {
-            let Some(ytdlp) = ytdlp else {
-                anyhow::bail!("Youtube support requires 'cache_dir' to be configured")
-            };
+            let ytdlp = require_ytdlp(ytdlp, YTDLP_CACHE_DIR_ERROR)?;
 
             let result = ytdlp.resolve_playlist_urls(&playlist)?;
             Ok(WorkDone::YtDlpPlaylistResolved { urls: result })
@@ -126,81 +123,227 @@ fn handle_work_request(
                 });
             }
 
-            let mut cursor = Cursor::new(result.stdout);
-            let mut buf = String::new();
-            let mut bytes_to_read = None;
+            Ok(WorkDone::AlbumArtLoaded { result: parse_album_art_loader_output(file, result.stdout)? })
+        }
+    }
+}
 
-            let result = loop {
-                buf.clear();
-                let bytes_read = cursor.read_line(&mut buf)?;
-                if bytes_read == 0 {
+fn require_ytdlp<'a>(ytdlp: Option<&'a YtDlp>, error_message: &'static str) -> Result<&'a YtDlp> {
+    ytdlp.ok_or_else(|| anyhow::anyhow!(error_message))
+}
+
+fn parse_album_art_loader_output(file: String, stdout: Vec<u8>) -> Result<LoadAlbumArtResult> {
+    let mut cursor = Cursor::new(stdout);
+    let mut buf = String::new();
+    let mut bytes_to_read = None;
+
+    let result = loop {
+        buf.clear();
+        let bytes_read = cursor.read_line(&mut buf)?;
+        if bytes_read == 0 {
+            break LoadAlbumArtResult::Failure {
+                file,
+                message: "invalid album art loader output".to_string(),
+            };
+        }
+
+        let trimmed = buf.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        match trimmed.split_once(':').map(|(a, b)| (a.trim(), b.trim())) {
+            Some(("size", size)) => match size.parse::<usize>() {
+                Ok(size) => {
+                    bytes_to_read = Some(size);
+                }
+                Err(err) => {
                     break LoadAlbumArtResult::Failure {
                         file,
-                        message: "invalid album art loader output".to_string(),
+                        message: format!("invalid album art loader size value: {size}, error: {err}"),
                     };
                 }
-                match buf.split_once(':').map(|(a, b)| (a.trim(), b.trim())) {
-                    Some(("size", size)) => match size.parse::<usize>() {
-                        Ok(size) => {
-                            bytes_to_read = Some(size);
-                        }
-                        Err(err) => {
-                            break LoadAlbumArtResult::Failure {
-                                file,
-                                message: format!(
-                                    "invalid album art loader size value: {size}, error: {err}"
-                                ),
-                            };
-                        }
-                    },
-                    Some(("action", action)) => match action {
-                        "display" => {
-                            let Some(bytes) = bytes_to_read else {
-                                break LoadAlbumArtResult::Failure {
-                                    file,
-                                    message: "missing album art loader size before display action"
-                                        .to_string(),
-                                };
-                            };
-                            let mut data = vec![0u8; bytes];
-                            if let Err(e) = cursor.read_exact(&mut data) {
-                                break LoadAlbumArtResult::Failure {
-                                    file,
-                                    message: format!(
-                                        "failed to read album art loader binary data: {e}"
-                                    ),
-                                };
-                            }
-                            break LoadAlbumArtResult::Loaded { file, data };
-                        }
-                        "displaydefault" => {
-                            break LoadAlbumArtResult::DisplayDefault { file };
-                        }
-                        "fallback" => {
-                            break LoadAlbumArtResult::Fallback { file };
-                        }
-                        action => {
-                            break LoadAlbumArtResult::Failure {
-                                file,
-                                message: format!(
-                                    "unknown album art loader action: {action}, possible actions are: display, displaydefault, fallback"
-                                ),
-                            };
-                        }
-                    },
-                    Some((k, v)) => {
-                        log::warn!("Unknown album art loader output key: {k} with value: {v}");
-                    }
-                    None => {
+            },
+            Some(("action", action)) => match action {
+                "display" => {
+                    let Some(bytes) = bytes_to_read else {
                         break LoadAlbumArtResult::Failure {
                             file,
-                            message: "missing album art loader action".to_string(),
+                            message: "missing album art loader size before display action".to_string(),
+                        };
+                    };
+                    let mut data = vec![0u8; bytes];
+                    if let Err(e) = cursor.read_exact(&mut data) {
+                        break LoadAlbumArtResult::Failure {
+                            file,
+                            message: format!("failed to read album art loader binary data: {e}"),
                         };
                     }
+                    break LoadAlbumArtResult::Loaded { file, data };
                 }
-            };
+                "displaydefault" => {
+                    break LoadAlbumArtResult::DisplayDefault { file };
+                }
+                "fallback" => {
+                    break LoadAlbumArtResult::Fallback { file };
+                }
+                action => {
+                    break LoadAlbumArtResult::Failure {
+                        file,
+                        message: format!(
+                            "unknown album art loader action: {action}, possible actions are: display, displaydefault, fallback"
+                        ),
+                    };
+                }
+            },
+            Some((k, v)) => {
+                log::warn!("Unknown album art loader output key: {k} with value: {v}");
+            }
+            None => {
+                break LoadAlbumArtResult::Failure {
+                    file,
+                    message: "missing album art loader action".to_string(),
+                };
+            }
+        }
+    };
 
-            Ok(WorkDone::AlbumArtLoaded { result })
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use crossbeam::channel;
+
+    use crate::{
+        config::cli::Command,
+        shared::{
+            events::WorkRequest,
+            ytdlp::{DownloadId, YtDlpHost, YtDlpItem, YtDlpPlaylist},
+        },
+    };
+
+    use super::*;
+
+    fn cli_config() -> CliConfig {
+        (&Config::default()).into()
+    }
+
+    #[test]
+    fn command_request_returns_error_when_client_channel_is_disconnected() {
+        let (tx, rx) = channel::unbounded::<ClientRequest>();
+        drop(rx);
+        let req = WorkRequest::Command(Command::Pause);
+
+        let err = handle_work_request(req, &tx, &cli_config(), None).expect_err("send should fail");
+        assert!(err.to_string().contains("Failed to send client request to complete command"));
+    }
+
+    #[test]
+    fn search_yt_requires_cache_dir() {
+        let (tx, _rx) = channel::unbounded::<ClientRequest>();
+        let req = WorkRequest::SearchYt {
+            query: "demo".to_string(),
+            kind: YtDlpHost::Youtube,
+            limit: 3,
+            interactive: false,
+            position: None,
+        };
+
+        let err = handle_work_request(req, &tx, &cli_config(), None).expect_err("missing config should fail");
+        assert!(err
+            .to_string()
+            .contains("Youtube support requires 'cache_dir' to be configured"));
+    }
+
+    #[test]
+    fn resolve_playlist_requires_cache_dir() {
+        let (tx, _rx) = channel::unbounded::<ClientRequest>();
+        let req = WorkRequest::YtDlpResolvePlaylist {
+            playlist: YtDlpPlaylist { kind: YtDlpHost::Youtube, id: "p".to_string() },
+        };
+
+        let err = handle_work_request(req, &tx, &cli_config(), None).expect_err("missing config should fail");
+        assert!(err
+            .to_string()
+            .contains("Youtube support requires 'cache_dir' to be configured"));
+    }
+
+    #[test]
+    fn ytdlp_download_returns_workdone_error_when_cache_dir_missing() {
+        let (tx, _rx) = channel::unbounded::<ClientRequest>();
+        let req = WorkRequest::YtDlpDownload {
+            id: DownloadId::new(),
+            url: YtDlpItem {
+                id: "abc".to_string(),
+                filename: "abc".to_string(),
+                kind: YtDlpHost::Youtube,
+            },
+        };
+
+        let done = handle_work_request(req, &tx, &cli_config(), None).expect("request should complete");
+        match done {
+            WorkDone::YtDlpDownloaded { result: Err(YtDlpDownloadError::InvalidConfig(msg)), .. } => {
+                assert_eq!(msg, "Youtube support requires 'cache_dir' to be configured");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_ignores_blank_lines_before_action() {
+        let stdout = b"\n\nsize: 3\naction: display\nabc".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Loaded { file, data } => {
+                assert_eq!(file, "song.mp3");
+                assert_eq!(data, b"abc");
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_reports_missing_size_for_display() {
+        let stdout = b"action: display\n".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Failure { message, .. } => {
+                assert!(message.contains("missing album art loader size before display action"));
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_reports_invalid_size() {
+        let stdout = b"size: nope\naction: display\n".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Failure { message, .. } => {
+                assert!(message.contains("invalid album art loader size value"));
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_reports_unknown_action() {
+        let stdout = b"action: invalid\n".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Failure { message, .. } => {
+                assert!(message.contains("unknown album art loader action"));
+            }
+            other => panic!("unexpected parse result: {other:?}"),
         }
     }
 }

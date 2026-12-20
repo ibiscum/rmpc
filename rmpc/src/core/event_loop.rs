@@ -51,6 +51,26 @@ use crate::{
 
 static ON_RESIZE_SCHEDULE_ID: LazyLock<Id> = LazyLock::new(id::new);
 
+fn desired_lyrics_watcher_dir(config: &Config) -> Option<PathBuf> {
+    if config.enable_lyrics_hot_reload && config.enable_lyrics_index {
+        config.lyrics_dir.as_deref().map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
+fn should_ignore_idle_event(ignore_count: usize, reconcile_pending: bool) -> bool {
+    ignore_count > 0 || reconcile_pending
+}
+
+fn reset_idle_reconcile_state(
+    events_to_ignore: &mut EnumMap<IdleEvent, usize>,
+    reconcile_pending: &mut EnumMap<IdleEvent, bool>,
+) {
+    events_to_ignore.clear();
+    reconcile_pending.clear();
+}
+
 pub fn init<B: Backend + std::io::Write + Send + 'static>(
     ctx: Ctx,
     event_rx: Receiver<AppEvent>,
@@ -107,16 +127,11 @@ fn main_task<B: Backend + std::io::Write>(
     }
 
     // Listen to changes to lyrics when enabled
-    let mut lyrics_watcher = if ctx.config.enable_lyrics_hot_reload
-        && ctx.config.enable_lyrics_index
-        && let Some(lyrics_dir) = &ctx.config.lyrics_dir
-    {
-        let lyrics_dir = PathBuf::from(lyrics_dir);
+    let mut lyrics_watcher_dir = desired_lyrics_watcher_dir(&ctx.config);
+    let mut _lyrics_watcher_guard = lyrics_watcher_dir.as_ref().map(|lyrics_dir| {
         let request_tx = ctx.work_sender.clone();
-        Some(crate::core::lyrics_watcher::init(&lyrics_dir, request_tx))
-    } else {
-        None
-    };
+        crate::core::lyrics_watcher::init(lyrics_dir, request_tx)
+    });
 
     match ctx.status.state {
         State::Play => {
@@ -201,20 +216,13 @@ fn main_task<B: Backend + std::io::Write>(
                     min_frame_duration = Duration::from_secs_f64(1f64 / max_fps);
 
                     // Update lyrics watcher as needed
-                    if ctx.config.enable_lyrics_hot_reload != lyrics_watcher.is_some()
-                        && ctx.config.enable_lyrics_index
-                    {
-                        // IIFE may be better expressed with try blocks when it
-                        // becomes stable
-                        lyrics_watcher = (|| {
-                            if !ctx.config.enable_lyrics_hot_reload {
-                                return None;
-                            }
-
-                            let lyrics_dir = PathBuf::from(ctx.config.lyrics_dir.as_ref()?);
+                    let new_lyrics_watcher_dir = desired_lyrics_watcher_dir(&ctx.config);
+                    if new_lyrics_watcher_dir != lyrics_watcher_dir {
+                        _lyrics_watcher_guard = new_lyrics_watcher_dir.as_ref().map(|lyrics_dir| {
                             let request_tx = ctx.work_sender.clone();
-                            Some(crate::core::lyrics_watcher::init(&lyrics_dir, request_tx))
-                        })();
+                            crate::core::lyrics_watcher::init(lyrics_dir, request_tx)
+                        });
+                        lyrics_watcher_dir = new_lyrics_watcher_dir;
                     }
 
                     // Update keybinds
@@ -354,7 +362,7 @@ fn main_task<B: Backend + std::io::Write>(
                     }
                 }
                 AppEvent::IdleEvent(event) => {
-                    if events_to_ignore[event] > 0 || reconcile_pending[event] {
+                    if should_ignore_idle_event(events_to_ignore[event], reconcile_pending[event]) {
                         log::debug!(event:?; "Ignoring idle event due to previous ignore request");
                         continue;
                     }
@@ -791,7 +799,7 @@ fn main_task<B: Backend + std::io::Write>(
                     }
                 }
                 AppEvent::Reconnected => {
-                    events_to_ignore.clear();
+                    reset_idle_reconcile_state(&mut events_to_ignore, &mut reconcile_pending);
                     for ev in [
                         IdleEvent::Player,
                         IdleEvent::Playlist,
@@ -801,7 +809,7 @@ fn main_task<B: Backend + std::io::Write>(
                         handle_idle_event(ev, &ctx);
                     }
                     if let Err(err) = ui.on_event(UiEvent::Reconnected, &mut ctx) {
-                        log::error!(error:? = err, event:?; "UI failed to handle resize event");
+                        log::error!(error:? = err, event:?; "UI failed to handle reconnected event");
                     }
                     status_warn!("rmpc reconnected to MPD and will reinitialize");
                     connected = true;
@@ -872,6 +880,7 @@ fn handle_idle_event(event: IdleEvent, ctx: &Ctx) {
                 .replace_id("volume")
                 .query(move |client| Ok(MpdQueryResult::Volume(client.get_volume()?)));
         }
+
         IdleEvent::Mixer => {
             ctx.query().id(GLOBAL_STATUS_UPDATE).replace_id("status").query(move |client| {
                 let (status, current_song) = client.get_status_and_current_song()?;
@@ -966,5 +975,72 @@ fn handle_idle_event(event: IdleEvent, ctx: &Ctx) {
         | IdleEvent::Mount => {
             log::warn!(event:?; "Received unhandled event");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desired_lyrics_watcher_dir_is_none_when_hot_reload_is_disabled() {
+        let mut config = Config::default();
+        config.lyrics_dir = Some("/tmp/lyrics".to_string());
+        config.enable_lyrics_index = true;
+        config.enable_lyrics_hot_reload = false;
+
+        assert_eq!(desired_lyrics_watcher_dir(&config), None);
+    }
+
+    #[test]
+    fn desired_lyrics_watcher_dir_is_none_when_indexing_is_disabled() {
+        let mut config = Config::default();
+        config.lyrics_dir = Some("/tmp/lyrics".to_string());
+        config.enable_lyrics_index = false;
+        config.enable_lyrics_hot_reload = true;
+
+        assert_eq!(desired_lyrics_watcher_dir(&config), None);
+    }
+
+    #[test]
+    fn desired_lyrics_watcher_dir_uses_configured_path_when_enabled() {
+        let mut config = Config::default();
+        config.lyrics_dir = Some("/tmp/lyrics".to_string());
+        config.enable_lyrics_index = true;
+        config.enable_lyrics_hot_reload = true;
+
+        assert_eq!(
+            desired_lyrics_watcher_dir(&config),
+            Some(PathBuf::from("/tmp/lyrics"))
+        );
+    }
+
+    #[test]
+    fn should_ignore_idle_event_is_true_when_ignore_count_is_non_zero() {
+        assert!(should_ignore_idle_event(1, false));
+    }
+
+    #[test]
+    fn should_ignore_idle_event_is_true_when_reconcile_is_pending() {
+        assert!(should_ignore_idle_event(0, true));
+    }
+
+    #[test]
+    fn should_ignore_idle_event_is_false_when_not_ignored_and_not_pending() {
+        assert!(!should_ignore_idle_event(0, false));
+    }
+
+    #[test]
+    fn reset_idle_reconcile_state_clears_both_maps() {
+        let mut events_to_ignore: EnumMap<IdleEvent, usize> = EnumMap::default();
+        let mut reconcile_pending: EnumMap<IdleEvent, bool> = EnumMap::default();
+
+        events_to_ignore[IdleEvent::Player] = 2;
+        reconcile_pending[IdleEvent::Playlist] = true;
+
+        reset_idle_reconcile_state(&mut events_to_ignore, &mut reconcile_pending);
+
+        assert_eq!(events_to_ignore[IdleEvent::Player], 0);
+        assert!(!reconcile_pending[IdleEvent::Playlist]);
     }
 }

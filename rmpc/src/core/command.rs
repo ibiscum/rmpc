@@ -693,7 +693,7 @@ mod tests {
 
     #[test]
     fn run_external_blocking_rejects_empty_command() {
-        let err = run_external_blocking(&[], &[], Vec::<(&str, &str)>::new()).unwrap_err();
+        let err = run_external_blocking(&[], &[], false, Vec::<(&str, &str)>::new()).unwrap_err();
         assert!(err.to_string().contains("Invalid command"));
     }
 
@@ -702,7 +702,7 @@ mod tests {
         let command = vec!["printf".to_string(), "{}".to_string(), "{}".to_string()];
         let args = vec!["first".to_string()];
         let err =
-            run_external_blocking(&command, &args, Vec::<(&str, &str)>::new()).unwrap_err();
+            run_external_blocking(&command, &args, true, Vec::<(&str, &str)>::new()).unwrap_err();
         assert!(err.to_string().contains("Not enough arguments provided for command"));
     }
 
@@ -711,7 +711,7 @@ mod tests {
         let command = vec!["printf".to_string(), "{}".to_string()];
         let args = vec!["first".to_string(), "second".to_string()];
         let err =
-            run_external_blocking(&command, &args, Vec::<(&str, &str)>::new()).unwrap_err();
+            run_external_blocking(&command, &args, true, Vec::<(&str, &str)>::new()).unwrap_err();
         assert!(err.to_string().contains("Too many arguments provided for command"));
     }
 
@@ -719,6 +719,6 @@ mod tests {
     fn run_external_blocking_runs_successfully() {
         let command = vec!["printf".to_string(), "{}".to_string()];
         let args = vec!["ok".to_string()];
-        run_external_blocking(&command, &args, Vec::<(&str, &str)>::new()).unwrap();
+        run_external_blocking(&command, &args, true, Vec::<(&str, &str)>::new()).unwrap();
     }
 }

@@ -19,7 +19,7 @@ use notify_debouncer_full::{
 
 use crate::shared::{events::WorkRequest, macros::try_skip};
 
-#[must_use = "Returns a drop guard for the config directory watcher"]
+#[must_use = "Returns a drop guard for the lyrics directory watcher"]
 pub(crate) fn init(
     lyrics_directory: &Path,
     request_tx: Sender<WorkRequest>,
@@ -43,12 +43,12 @@ pub(crate) fn init(
             for event in events {
                 let DebouncedEvent { event: Event { kind, paths, .. }, .. } = event;
 
-                if !matches!(kind, EventKind::Access(AccessKind::Close(AccessMode::Write))) {
+                if !is_write_like_event(&kind) {
                     continue;
                 }
 
                 for path in paths {
-                    if path.extension().is_none_or(|ext| ext != "lrc") {
+                    if !is_lrc_file(&path) {
                         continue;
                     }
 
@@ -67,4 +67,44 @@ pub(crate) fn init(
     watcher.watch(lyrics_directory, RecursiveMode::Recursive)?;
 
     Ok(watcher)
+}
+
+fn is_write_like_event(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Access(AccessKind::Close(AccessMode::Write))
+            | EventKind::Modify(_)
+            | EventKind::Create(_)
+    )
+}
+
+fn is_lrc_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use notify_debouncer_full::notify::event::{CreateKind, ModifyKind};
+
+    use super::*;
+
+    #[test]
+    fn write_like_events_include_modify_and_create() {
+        assert!(is_write_like_event(&EventKind::Access(AccessKind::Close(AccessMode::Write))));
+        assert!(is_write_like_event(&EventKind::Modify(ModifyKind::Any)));
+        assert!(is_write_like_event(&EventKind::Create(CreateKind::Any)));
+        assert!(!is_write_like_event(&EventKind::Access(AccessKind::Read)));
+    }
+
+    #[test]
+    fn lrc_file_detection_accepts_case_insensitive_extension() {
+        assert!(is_lrc_file(&PathBuf::from("a.lrc")));
+        assert!(is_lrc_file(&PathBuf::from("a.LRC")));
+        assert!(!is_lrc_file(&PathBuf::from("a.txt")));
+        assert!(!is_lrc_file(&PathBuf::from("a")));
+    }
 }
