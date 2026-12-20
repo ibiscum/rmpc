@@ -67,6 +67,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Replaced empty-result assertions in directory walk tests with explicit equality checks to satisfy `clippy::assert-is-empty` under pedantic linting
+- Block image backend now restores the cursor in the same flushed draw batch and caches truecolor capability per render pass; added regression tests for averaging, pixel bounds safety, color mode selection, and cursor restore output
 - Cava not following terminal resizes after a modal was closed while playback was paused or stopped
 - Cava and album art drawing over other panes at their old position for ~0.5s while the terminal
   is being resized

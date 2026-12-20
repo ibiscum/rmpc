@@ -44,63 +44,7 @@ impl Backend for Block {
     }
 
     fn display(&mut self, w: &mut impl Write, data: Self::EncodedData, _ctx: &Ctx) -> Result<()> {
-        queue!(w, SavePosition)?;
-        let img = data.image;
-        let resized_area = data.aligned_area;
-
-        let img_buffer = img.to_rgba8();
-        let area = &resized_area.area;
-
-        let (img_width, img_height) = img_buffer.dimensions();
-        let cell_width = resized_area.cell_width_px;
-        let cell_height = resized_area.cell_height_px / 2.0;
-
-        for term_y in 0..area.height {
-            queue!(w, MoveTo(area.x, area.y + term_y))?;
-
-            for term_x in 0..area.width {
-                let pixel_x = term_x as f64 * cell_width;
-
-                let top_pixel_row = term_y as f64 * 2.0 * cell_height;
-                let bottom_pixel_row = top_pixel_row + cell_height;
-
-                let top_pixel = average_region_pixel(
-                    &img_buffer,
-                    pixel_x as u32,
-                    top_pixel_row as u32,
-                    cell_width as u32,
-                    cell_height as u32,
-                    img_width,
-                    img_height,
-                );
-                let bottom_pixel = average_region_pixel(
-                    &img_buffer,
-                    pixel_x as u32,
-                    bottom_pixel_row as u32,
-                    cell_width as u32,
-                    cell_height as u32,
-                    img_width,
-                    img_height,
-                );
-
-                let top_color = color_from_pixel(top_pixel);
-                let bottom_color = color_from_pixel(bottom_pixel);
-
-                queue!(
-                    w,
-                    SetForegroundColor(bottom_color),
-                    SetBackgroundColor(top_color),
-                    Print(LOWER_HALF_BLOCK)
-                )?;
-            }
-
-            queue!(w, ResetColor)?;
-        }
-
-        w.flush()?;
-        queue!(w, RestorePosition)?;
-
-        Ok(())
+        display_block_image(w, data)
     }
 
     fn create_data(
@@ -113,6 +57,67 @@ impl Backend for Block {
         let (img, resized_area) = resize_image(image_data, area, max_size, halign, valign)?;
         Ok(Data { image: img, aligned_area: resized_area })
     }
+}
+
+fn display_block_image(w: &mut impl Write, data: Data) -> Result<()> {
+    queue!(w, SavePosition)?;
+    let img = data.image;
+    let resized_area = data.aligned_area;
+    let supports_truecolor = truecolor_available();
+
+    let img_buffer = img.to_rgba8();
+    let area = &resized_area.area;
+
+    let (img_width, img_height) = img_buffer.dimensions();
+    let cell_width = resized_area.cell_width_px;
+    let cell_height = resized_area.cell_height_px / 2.0;
+
+    for term_y in 0..area.height {
+        queue!(w, MoveTo(area.x, area.y + term_y))?;
+
+        for term_x in 0..area.width {
+            let pixel_x = term_x as f64 * cell_width;
+
+            let top_pixel_row = term_y as f64 * 2.0 * cell_height;
+            let bottom_pixel_row = top_pixel_row + cell_height;
+
+            let top_pixel = average_region_pixel(
+                &img_buffer,
+                pixel_x as u32,
+                top_pixel_row as u32,
+                cell_width as u32,
+                cell_height as u32,
+                img_width,
+                img_height,
+            );
+            let bottom_pixel = average_region_pixel(
+                &img_buffer,
+                pixel_x as u32,
+                bottom_pixel_row as u32,
+                cell_width as u32,
+                cell_height as u32,
+                img_width,
+                img_height,
+            );
+
+            let top_color = color_from_pixel(top_pixel, supports_truecolor);
+            let bottom_color = color_from_pixel(bottom_pixel, supports_truecolor);
+
+            queue!(
+                w,
+                SetForegroundColor(bottom_color),
+                SetBackgroundColor(top_color),
+                Print(LOWER_HALF_BLOCK)
+            )?;
+        }
+
+        queue!(w, ResetColor)?;
+    }
+
+    queue!(w, RestorePosition)?;
+    w.flush()?;
+
+    Ok(())
 }
 
 const LOWER_HALF_BLOCK: &str = "\u{2584}";
@@ -178,17 +183,112 @@ fn get_pixel_safe(
 #[inline]
 fn truecolor_available() -> bool {
     if let Ok(value) = std::env::var("COLORTERM") {
-        value.contains("truecolor") || value.contains("24bit")
+        supports_truecolor(&value)
     } else {
         false
     }
 }
 
 #[inline]
-fn color_from_pixel(pixel: image::Rgba<u8>) -> Color {
-    if truecolor_available() {
+fn supports_truecolor(colorterm: &str) -> bool {
+    colorterm.contains("truecolor") || colorterm.contains("24bit")
+}
+
+#[inline]
+fn color_from_pixel(pixel: image::Rgba<u8>, truecolor: bool) -> Color {
+    if truecolor {
         Color::Rgb { r: pixel[0], g: pixel[1], b: pixel[2] }
     } else {
         Color::AnsiValue(ansi256_from_rgb((pixel[0], pixel[1], pixel[2])))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Write;
+
+    use crossterm::{
+        cursor::{RestorePosition, SavePosition},
+        queue,
+        style::Color,
+    };
+    use image::{DynamicImage, Rgba, RgbaImage};
+    use ratatui::layout::Rect;
+
+    use super::{
+        Data,
+        average_region_pixel,
+        color_from_pixel,
+        display_block_image,
+        get_pixel_safe,
+        supports_truecolor,
+    };
+    use crate::{config::Size, shared::image::AlignedArea};
+
+    #[test]
+    fn average_region_pixel_returns_black_for_empty_region() {
+        let img = RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 255]));
+        let result = average_region_pixel(&img, 1, 1, 1, 1, 1, 1);
+        assert_eq!(result, Rgba([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn average_region_pixel_clips_to_image_bounds() {
+        let img = RgbaImage::from_fn(2, 1, |x, _| {
+            if x == 0 { Rgba([0, 0, 0, 255]) } else { Rgba([200, 100, 50, 255]) }
+        });
+        let result = average_region_pixel(&img, 1, 0, 2, 1, 2, 1);
+        assert_eq!(result, Rgba([200, 100, 50, 255]));
+    }
+
+    #[test]
+    fn get_pixel_safe_returns_fallback_out_of_bounds() {
+        let img = RgbaImage::from_pixel(1, 1, Rgba([1, 2, 3, 4]));
+        assert_eq!(get_pixel_safe(&img, 0, 0, 1, 1), Rgba([1, 2, 3, 4]));
+        assert_eq!(get_pixel_safe(&img, 1, 0, 1, 1), Rgba([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn supports_truecolor_detects_expected_tokens() {
+        assert!(supports_truecolor("truecolor"));
+        assert!(supports_truecolor("24bit"));
+        assert!(!supports_truecolor("256color"));
+    }
+
+    #[test]
+    fn color_from_pixel_switches_between_rgb_and_ansi() {
+        let pixel = Rgba([10, 20, 30, 255]);
+        assert!(matches!(
+            color_from_pixel(pixel, true),
+            Color::Rgb { r: 10, g: 20, b: 30 }
+        ));
+        assert!(matches!(color_from_pixel(pixel, false), Color::AnsiValue(_)));
+    }
+
+    #[test]
+    fn display_flushes_restore_cursor_sequence() {
+        let mut output = Vec::new();
+        let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1, 1, Rgba([0, 0, 0, 255])));
+        let data = Data {
+            image,
+            aligned_area: AlignedArea {
+                area: Rect::new(0, 0, 1, 1),
+                size_px: Size { width: 1, height: 1 },
+                cell_width_px: 1.0,
+                cell_height_px: 2.0,
+            },
+        };
+
+        display_block_image(&mut output, data).unwrap();
+        output.flush().unwrap();
+
+        let mut save_seq = Vec::new();
+        queue!(&mut save_seq, SavePosition).unwrap();
+        let mut restore_seq = Vec::new();
+        queue!(&mut restore_seq, RestorePosition).unwrap();
+
+        assert!(output.windows(save_seq.len()).any(|w| w == save_seq));
+        assert!(output.windows(restore_seq.len()).any(|w| w == restore_seq));
     }
 }
