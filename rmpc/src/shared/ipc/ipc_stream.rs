@@ -19,7 +19,7 @@ pub(crate) struct IpcStream {
 
 impl IpcStream {
     /// Consumes the stream as an error, meaning a [`IPC_RESPONSE_ERROR`]
-    /// followed by an error messarge will be sent. If no error is reported, a
+    /// followed by an error message will be sent. If no error is reported, a
     /// [`Self::response`] followed by [`IPC_RESPONSE_SUCCESS`] will be sent
     /// instead.
     pub fn error(mut self, error: String) {
@@ -59,13 +59,15 @@ impl Read for IpcStream {
 
 impl Drop for IpcStream {
     fn drop(&mut self) {
+        let error_prefix = format!("{IPC_RESPONSE_ERROR}: ");
+
         if let Err(err) = self.inner.set_write_timeout(Some(Duration::from_secs(1))) {
             log::error!(err:?; "Failed to set write timeout on IPC stream");
             return;
         }
 
         if let Some(err) = &self.error {
-            if let Err(err) = self.inner.write_all(b"error: ") {
+            if let Err(err) = self.inner.write_all(error_prefix.as_bytes()) {
                 log::error!(err:?; "Failed to write error response start to IPC stream on drop");
                 return;
             }
@@ -89,7 +91,7 @@ impl Drop for IpcStream {
                     Err(err) => {
                         log::error!(err:?; "Failed to serialize response to IPC stream. This should not ever happen, please report this.");
 
-                        if let Err(err) = self.inner.write_all(b"error: ") {
+                        if let Err(err) = self.inner.write_all(error_prefix.as_bytes()) {
                             log::error!(err:?; "Failed to write error response start to IPC stream on drop");
                             return;
                         }
@@ -118,13 +120,13 @@ impl Drop for IpcStream {
 mod test {
     use std::{
         collections::HashMap,
-        io::{BufRead, BufReader, Read},
+        io::{BufRead, BufReader, Read, Write},
         os::unix::net::UnixStream,
     };
 
     use serde_json::json;
 
-    use crate::shared::ipc::ipc_stream::{IPC_RESPONSE_SUCCESS, IpcStream};
+    use crate::shared::ipc::ipc_stream::{IPC_RESPONSE_ERROR, IPC_RESPONSE_SUCCESS, IpcStream};
 
     #[test]
     fn prints_ok_on_drop() {
@@ -191,5 +193,60 @@ mod test {
 
         reader.read_line(&mut buf).unwrap();
         assert_eq!(buf.trim(), "error: An error occurred");
+    }
+
+    #[test]
+    fn error_response_is_newline_terminated() {
+        let stream = UnixStream::pair().expect("Failed to create UnixStream pair");
+        let ipc_stream = IpcStream::from(stream.0);
+
+        ipc_stream.error("An error occurred".to_string());
+
+        let mut buf = String::new();
+        let mut reader = BufReader::new(stream.1);
+        reader.read_line(&mut buf).unwrap();
+
+        assert!(buf.ends_with('\n'));
+        assert_eq!(buf.trim_end(), "error: An error occurred");
+    }
+
+    #[test]
+    fn prints_error_prefix_for_empty_error_message() {
+        let stream = UnixStream::pair().expect("Failed to create UnixStream pair");
+        let ipc_stream = IpcStream::from(stream.0);
+
+        ipc_stream.error(String::new());
+
+        let mut buf = String::new();
+        let mut reader = BufReader::new(stream.1);
+        reader.read_line(&mut buf).unwrap();
+
+        assert!(buf.starts_with(&format!("{IPC_RESPONSE_ERROR}:")));
+    }
+
+    #[test]
+    fn write_impl_forwards_bytes_to_inner_stream() {
+        let (server, mut client) = UnixStream::pair().expect("Failed to create UnixStream pair");
+        let mut ipc_stream = IpcStream::from(server);
+
+        ipc_stream.write_all(b"ping").unwrap();
+        ipc_stream.flush().unwrap();
+
+        let mut buf = [0u8; 4];
+        client.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"ping");
+    }
+
+    #[test]
+    fn read_impl_reads_from_inner_stream() {
+        let (server, mut client) = UnixStream::pair().expect("Failed to create UnixStream pair");
+        let mut ipc_stream = IpcStream::from(server);
+
+        client.write_all(b"pong").unwrap();
+        client.flush().unwrap();
+
+        let mut buf = [0u8; 4];
+        ipc_stream.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"pong");
     }
 }

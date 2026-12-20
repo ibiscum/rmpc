@@ -43,7 +43,7 @@ pub(crate) fn init(
             for event in events {
                 let DebouncedEvent { event: Event { kind, paths, .. }, .. } = event;
 
-                if !is_write_like_event(&kind) {
+                if !is_write_like_event(kind) {
                     continue;
                 }
 
@@ -69,7 +69,7 @@ pub(crate) fn init(
     Ok(watcher)
 }
 
-fn is_write_like_event(kind: &EventKind) -> bool {
+fn is_write_like_event(kind: EventKind) -> bool {
     matches!(
         kind,
         EventKind::Access(AccessKind::Close(AccessMode::Write))
@@ -94,10 +94,10 @@ mod tests {
 
     #[test]
     fn write_like_events_include_modify_and_create() {
-        assert!(is_write_like_event(&EventKind::Access(AccessKind::Close(AccessMode::Write))));
-        assert!(is_write_like_event(&EventKind::Modify(ModifyKind::Any)));
-        assert!(is_write_like_event(&EventKind::Create(CreateKind::Any)));
-        assert!(!is_write_like_event(&EventKind::Access(AccessKind::Read)));
+        assert!(is_write_like_event(EventKind::Access(AccessKind::Close(AccessMode::Write))));
+        assert!(is_write_like_event(EventKind::Modify(ModifyKind::Any)));
+        assert!(is_write_like_event(EventKind::Create(CreateKind::Any)));
+        assert!(!is_write_like_event(EventKind::Access(AccessKind::Read)));
     }
 
     #[test]

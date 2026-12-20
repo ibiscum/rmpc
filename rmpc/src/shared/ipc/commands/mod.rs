@@ -82,3 +82,115 @@ impl TryFrom<&RemoteCmd> for SocketCommand {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use crate::{
+        config::cli::{Level as CliLevel, RemoteCmd, RemoteCommandQuery, SetCommand},
+        shared::{events::Level, ipc::SocketCommand},
+    };
+
+    #[test]
+    fn converts_index_lrc_command() {
+        let cmd = RemoteCmd::IndexLrc { path: PathBuf::from("/tmp/test.lrc") };
+        let socket_cmd = SocketCommand::try_from(&cmd).expect("conversion should succeed");
+
+        match socket_cmd {
+            SocketCommand::IndexLrc(inner) => assert_eq!(inner.path, PathBuf::from("/tmp/test.lrc")),
+            _ => panic!("expected IndexLrc command"),
+        }
+    }
+
+    #[test]
+    fn converts_status_command_level_and_timeout() {
+        let cmd = RemoteCmd::Status {
+            message: "hello".to_string(),
+            level: CliLevel::Warn,
+            timeout: 1234,
+        };
+        let socket_cmd = SocketCommand::try_from(&cmd).expect("conversion should succeed");
+
+        match socket_cmd {
+            SocketCommand::StatusMessage(inner) => {
+                assert_eq!(inner.message, "hello");
+                assert_eq!(inner.level, Level::Warn);
+                assert_eq!(inner.timeout, std::time::Duration::from_millis(1234));
+            }
+            _ => panic!("expected StatusMessage command"),
+        }
+    }
+
+    #[test]
+    fn converts_tmux_command() {
+        let cmd = RemoteCmd::Tmux { hook: "client-session-changed".to_string() };
+        let socket_cmd = SocketCommand::try_from(&cmd).expect("conversion should succeed");
+
+        match socket_cmd {
+            SocketCommand::TmuxHook(inner) => assert_eq!(inner.hook, "client-session-changed"),
+            _ => panic!("expected TmuxHook command"),
+        }
+    }
+
+    #[test]
+    fn converts_query_command_targets() {
+        let cmd = RemoteCmd::Query { targets: vec![RemoteCommandQuery::ActiveTab] };
+        let socket_cmd = SocketCommand::try_from(&cmd).expect("conversion should succeed");
+
+        match socket_cmd {
+            SocketCommand::Query(inner) => assert_eq!(inner.targets, vec![RemoteCommandQuery::ActiveTab]),
+            _ => panic!("expected Query command"),
+        }
+    }
+
+    #[test]
+    fn converts_set_config_from_file() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/example_config.ron");
+        let cmd = RemoteCmd::Set {
+            command: SetCommand::Config { path: path.to_string_lossy().to_string() },
+        };
+
+        let socket_cmd = SocketCommand::try_from(&cmd).expect("config file should be readable");
+        match socket_cmd {
+            SocketCommand::Set(_) => {}
+            _ => panic!("expected Set command"),
+        }
+    }
+
+    #[test]
+    fn converts_set_theme_from_file() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/example_theme.ron");
+        let cmd = RemoteCmd::Set {
+            command: SetCommand::Theme { path: path.to_string_lossy().to_string() },
+        };
+
+        let socket_cmd = SocketCommand::try_from(&cmd).expect("theme file should be readable");
+        match socket_cmd {
+            SocketCommand::Set(_) => {}
+            _ => panic!("expected Set command"),
+        }
+    }
+
+    #[test]
+    fn set_config_returns_error_for_missing_file() {
+        let cmd = RemoteCmd::Set {
+            command: SetCommand::Config {
+                path: "/definitely/missing/config.ron".to_string(),
+            },
+        };
+
+        let err = SocketCommand::try_from(&cmd).expect_err("missing config file should fail");
+        assert!(err.to_string().contains("Failed to open config file"));
+    }
+
+    #[test]
+    fn set_theme_returns_error_for_missing_file() {
+        let cmd = RemoteCmd::Set {
+            command: SetCommand::Theme { path: "/definitely/missing/theme.ron".to_string() },
+        };
+
+        let err = SocketCommand::try_from(&cmd).expect_err("missing theme file should fail");
+        assert!(err.to_string().contains("Failed to open theme file"));
+    }
+}

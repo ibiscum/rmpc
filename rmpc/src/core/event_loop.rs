@@ -984,30 +984,36 @@ mod tests {
 
     #[test]
     fn desired_lyrics_watcher_dir_is_none_when_hot_reload_is_disabled() {
-        let mut config = Config::default();
-        config.lyrics_dir = Some("/tmp/lyrics".to_string());
-        config.enable_lyrics_index = true;
-        config.enable_lyrics_hot_reload = false;
+        let config = Config {
+            lyrics_dir: Some("/tmp/lyrics".to_string()),
+            enable_lyrics_index: true,
+            enable_lyrics_hot_reload: false,
+            ..Config::default()
+        };
 
         assert_eq!(desired_lyrics_watcher_dir(&config), None);
     }
 
     #[test]
     fn desired_lyrics_watcher_dir_is_none_when_indexing_is_disabled() {
-        let mut config = Config::default();
-        config.lyrics_dir = Some("/tmp/lyrics".to_string());
-        config.enable_lyrics_index = false;
-        config.enable_lyrics_hot_reload = true;
+        let config = Config {
+            lyrics_dir: Some("/tmp/lyrics".to_string()),
+            enable_lyrics_index: false,
+            enable_lyrics_hot_reload: true,
+            ..Config::default()
+        };
 
         assert_eq!(desired_lyrics_watcher_dir(&config), None);
     }
 
     #[test]
     fn desired_lyrics_watcher_dir_uses_configured_path_when_enabled() {
-        let mut config = Config::default();
-        config.lyrics_dir = Some("/tmp/lyrics".to_string());
-        config.enable_lyrics_index = true;
-        config.enable_lyrics_hot_reload = true;
+        let config = Config {
+            lyrics_dir: Some("/tmp/lyrics".to_string()),
+            enable_lyrics_index: true,
+            enable_lyrics_hot_reload: true,
+            ..Config::default()
+        };
 
         assert_eq!(
             desired_lyrics_watcher_dir(&config),

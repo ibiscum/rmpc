@@ -30,3 +30,45 @@ impl SocketCommandExecute for SwitchTabCommand {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use crossbeam::channel;
+
+    use crate::{config::Config, shared::ipc::SocketCommandExecute};
+
+    use super::*;
+
+    fn dummy_stream() -> IpcStream {
+        let (server, _peer) = UnixStream::pair().expect("UnixStream pair should be created");
+        IpcStream::from(server)
+    }
+
+    #[test]
+    fn execute_sends_remote_switch_tab_event_verbatim() {
+        let (event_tx, event_rx) = channel::unbounded::<AppEvent>();
+        let work_tx = channel::unbounded::<WorkRequest>().0;
+        let cmd = SwitchTabCommand { tab: "QuEuE".to_string() };
+
+        cmd.execute(&event_tx, &work_tx, dummy_stream(), &Config::default())
+            .expect("switch tab command should succeed");
+
+        match event_rx.recv().expect("event should be sent") {
+            AppEvent::RemoteSwitchTab { tab_name } => assert_eq!(tab_name, "QuEuE"),
+            _ => panic!("expected RemoteSwitchTab event"),
+        }
+    }
+
+    #[test]
+    fn execute_returns_error_when_event_channel_disconnected() {
+        let (event_tx, event_rx) = channel::unbounded::<AppEvent>();
+        drop(event_rx);
+        let work_tx = channel::unbounded::<WorkRequest>().0;
+        let cmd = SwitchTabCommand { tab: "Queue".to_string() };
+
+        cmd.execute(&event_tx, &work_tx, dummy_stream(), &Config::default())
+            .expect_err("disconnected event channel should fail");
+    }
+}

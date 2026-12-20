@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crossbeam::channel::Sender;
-use crossterm::event::{Event, KeyEvent, MouseEvent as CrosstermMouseEvent};
+use crossterm::event::{Event, MouseEvent as CrosstermMouseEvent};
 
 use crate::shared::{events::AppEvent, mouse_event::MouseEventTracker};
 
@@ -25,7 +25,7 @@ fn input_poll_task(event_tx: &Sender<AppEvent>) {
                         continue;
                     }
 
-                    match map_event_to_app_event(ev, &mut mouse_event_tracker) {
+                    match map_event_to_app_event(&ev, &mut mouse_event_tracker) {
                     Some(AppEvent::UserMouseInput(ev)) => {
                         if let Err(err) = event_tx.send(AppEvent::UserMouseInput(ev)) {
                             log::error!(error:? = err; "Failed to send user mouse input");
@@ -78,13 +78,13 @@ where
 }
 
 fn map_event_to_app_event(
-    event: Event,
+    event: &Event,
     mouse_event_tracker: &mut MouseEventTracker,
 ) -> Option<AppEvent> {
     match event {
-        Event::Mouse(mouse) => map_mouse_event(mouse, mouse_event_tracker),
-        Event::Key(key) => Some(AppEvent::UserKeyInput(key)),
-        Event::Resize(columns, rows) => Some(AppEvent::Resized { columns, rows }),
+        Event::Mouse(mouse) => map_mouse_event(*mouse, mouse_event_tracker),
+        Event::Key(key) => Some(AppEvent::UserKeyInput(*key)),
+        Event::Resize(columns, rows) => Some(AppEvent::Resized { columns: *columns, rows: *rows }),
         Event::FocusGained => Some(AppEvent::FocusGained),
         _ => None,
     }
@@ -107,6 +107,7 @@ mod tests {
 
     use crossterm::event::{
         KeyCode,
+        KeyEvent,
         KeyEventKind,
         KeyEventState,
         KeyModifiers,
@@ -134,15 +135,15 @@ mod tests {
         let mut tracker = MouseEventTracker::default();
 
         assert!(matches!(
-            map_event_to_app_event(Event::Key(key_event(KeyCode::Char('x'))), &mut tracker),
+            map_event_to_app_event(&Event::Key(key_event(KeyCode::Char('x'))), &mut tracker),
             Some(AppEvent::UserKeyInput(_))
         ));
         assert!(matches!(
-            map_event_to_app_event(Event::Resize(120, 40), &mut tracker),
+            map_event_to_app_event(&Event::Resize(120, 40), &mut tracker),
             Some(AppEvent::Resized { columns: 120, rows: 40 })
         ));
         assert!(matches!(
-            map_event_to_app_event(Event::FocusGained, &mut tracker),
+            map_event_to_app_event(&Event::FocusGained, &mut tracker),
             Some(AppEvent::FocusGained)
         ));
     }
@@ -150,7 +151,7 @@ mod tests {
     #[test]
     fn map_event_to_app_event_returns_none_for_unsupported_event() {
         let mut tracker = MouseEventTracker::default();
-        assert!(map_event_to_app_event(Event::FocusLost, &mut tracker).is_none());
+        assert!(map_event_to_app_event(&Event::FocusLost, &mut tracker).is_none());
     }
 
     #[test]

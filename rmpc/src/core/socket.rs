@@ -135,9 +135,28 @@ mod tests {
     }
 
     #[test]
+    fn prepare_socket_path_allows_missing_path() {
+        let path = test_socket_path();
+        if path.exists() {
+            std::fs::remove_file(&path).expect("stale test path should be removable");
+        }
+
+        prepare_socket_path_for_bind(&path).expect("missing path should be accepted");
+    }
+
+    #[test]
     fn parse_socket_command_rejects_empty_payload() {
         let err = parse_socket_command(" \n\t ").expect_err("empty payload should fail");
         assert!(err.to_string().contains("Empty socket command payload"));
+    }
+
+    #[test]
+    fn parse_socket_command_rejects_invalid_json_payload() {
+        let err =
+            parse_socket_command("{ definitely not valid json }").expect_err("invalid json should fail");
+        let err_message = err.to_string();
+        assert!(!err_message.is_empty());
+        assert!(!err_message.contains("Empty socket command payload"));
     }
 
     #[test]
@@ -147,6 +166,21 @@ mod tests {
         let payload = serde_json::to_string(&socket_cmd).expect("command should serialize");
 
         let parsed = parse_socket_command(&payload).expect("payload should parse");
+        match parsed {
+            SocketCommand::Query(query) => {
+                assert_eq!(query.targets, vec![RemoteCommandQuery::ActiveTab]);
+            }
+            other => panic!("unexpected command variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_socket_command_parses_payload_with_whitespace() {
+        let remote_cmd = RemoteCmd::Query { targets: vec![RemoteCommandQuery::ActiveTab] };
+        let socket_cmd = SocketCommand::try_from(&remote_cmd).expect("command conversion should succeed");
+        let payload = format!("  {}\n", serde_json::to_string(&socket_cmd).expect("serialize"));
+
+        let parsed = parse_socket_command(&payload).expect("payload with whitespace should parse");
         match parsed {
             SocketCommand::Query(query) => {
                 assert_eq!(query.targets, vec![RemoteCommandQuery::ActiveTab]);

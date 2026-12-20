@@ -30,12 +30,8 @@ impl InFlightIpcCommand {
         let mut buf = String::new();
 
         read.read_line(&mut buf)?;
-        if buf.trim().starts_with(IPC_RESPONSE_ERROR) {
-            // trim "error: " from the start of the line end newline from the
-            // end
-            buf.drain(..IPC_RESPONSE_ERROR.len() + ": ".len());
-            buf.trim_end_in_place();
-            return Err(IpcCommandError::CommandFailure(buf));
+        if let Some(err) = parse_error_response_line(&buf) {
+            return Err(IpcCommandError::CommandFailure(err));
         }
 
         if buf.trim() == IPC_RESPONSE_SUCCESS {
@@ -66,12 +62,23 @@ impl InFlightIpcCommand {
     }
 }
 
+fn parse_error_response_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix(&format!("{IPC_RESPONSE_ERROR}:")) {
+        return Some(rest.trim_start().to_string());
+    }
+    if trimmed == IPC_RESPONSE_ERROR {
+        return Some(String::new());
+    }
+    None
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test {
     use std::{io::Write, os::unix::net::UnixStream};
 
-    use crate::shared::ipc::in_flight_ipc::InFlightIpcCommand;
+    use super::{InFlightIpcCommand, parse_error_response_line};
 
     #[test]
     fn reads_ok() {
@@ -85,7 +92,7 @@ mod test {
     }
 
     #[test]
-    fn reads_response() {
+    fn reads_error_response() {
         let (stream, mut other) = UnixStream::pair().unwrap();
         let ipc_command = InFlightIpcCommand { stream };
 
@@ -156,5 +163,40 @@ mod test {
         assert!(response.map_err(|err| err.to_string()).is_err_and(|err| {
             err.starts_with("error: socket error, Resource temporarily unavailable")
         }));
+    }
+
+    #[test]
+    fn reads_bare_error_response_without_panicking() {
+        let (stream, mut other) = UnixStream::pair().unwrap();
+        let ipc_command = InFlightIpcCommand { stream };
+        other.write_all(b"error\n").unwrap();
+
+        let response = ipc_command.read_response();
+        assert_eq!(
+            response.map_err(|err| err.to_string()),
+            Err("error: command failed, ".to_string())
+        );
+    }
+
+    #[test]
+    fn payload_starting_with_error_word_is_not_treated_as_error_marker() {
+        let (stream, mut other) = UnixStream::pair().unwrap();
+        let ipc_command = InFlightIpcCommand { stream };
+
+        other.write_all(b"error_count: 3\n").unwrap();
+        other.write_all(b"ok\n").unwrap();
+
+        let response = ipc_command.read_response();
+        assert_eq!(response.unwrap(), Some("error_count: 3".to_string()));
+    }
+
+    #[test]
+    fn parse_error_line_parses_prefixed_and_bare_error() {
+        assert_eq!(
+            parse_error_response_line("error: boom\n"),
+            Some("boom".to_string())
+        );
+        assert_eq!(parse_error_response_line("error\n"), Some(String::new()));
+        assert_eq!(parse_error_response_line("error_count: 1\n"), None);
     }
 }

@@ -1,4 +1,9 @@
-use std::{io::Write, os::unix::net::UnixStream, path::PathBuf, time::Duration};
+use std::{
+    io::Write,
+    os::unix::{fs::FileTypeExt, net::UnixStream},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::Result;
 use commands::query_tab::QueryCommand;
@@ -38,24 +43,7 @@ pub fn get_socket_path(pid: u32) -> PathBuf {
 }
 
 pub fn list_all_socket_paths() -> Result<impl Iterator<Item = PathBuf>> {
-    let res: Vec<_> = std::fs::read_dir(std::env::temp_dir())?
-        .map(|entry| -> Result<Option<_>> {
-            let entry = entry?;
-            let filename = entry.file_name();
-            let filename = filename.to_string_lossy();
-            if filename.starts_with("rmpc-") && filename.ends_with(".sock") {
-                Ok(Some(entry.path()))
-            } else {
-                Ok(None)
-            }
-        })
-        .filter_map(|entry| match entry {
-            Ok(Some(val)) => Some(Ok(val)),
-            Ok(None) => None,
-            Err(err) => Some(Err(err)),
-        })
-        .try_collect()?;
-    Ok(res.into_iter())
+    Ok(list_socket_paths_in(&std::env::temp_dir())?.into_iter())
 }
 
 pub(crate) trait SocketCommandExecute {
@@ -174,5 +162,74 @@ impl RemoteCmd {
         }
 
         ExitCode::from(0)
+    }
+}
+
+fn list_socket_paths_in(dir: &Path) -> Result<Vec<PathBuf>> {
+    let res: Vec<_> = std::fs::read_dir(dir)?
+        .map(|entry| -> Result<Option<_>> {
+            let entry = entry?;
+            let filename = entry.file_name();
+            let filename = filename.to_string_lossy();
+            let file_type = entry.file_type()?;
+            if filename.starts_with("rmpc-") && filename.ends_with(".sock") && file_type.is_socket() {
+                Ok(Some(entry.path()))
+            } else {
+                Ok(None)
+            }
+        })
+        .filter_map(|entry| match entry {
+            Ok(Some(val)) => Some(Ok(val)),
+            Ok(None) => None,
+            Err(err) => Some(Err(err)),
+        })
+        .try_collect()?;
+    Ok(res)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::{os::unix::net::UnixListener, time::SystemTime};
+
+    use super::{get_socket_path, list_socket_paths_in};
+
+    fn temp_test_dir() -> std::path::PathBuf {
+        let mut dir = std::env::temp_dir();
+        let nanos = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock should be after unix epoch")
+            .as_nanos();
+        dir.push(format!("rmpc-ipc-mod-test-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&dir).expect("test dir should be created");
+        dir
+    }
+
+    #[test]
+    fn get_socket_path_uses_expected_format() {
+        let path = get_socket_path(42);
+        assert!(path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "rmpc-42.sock"));
+    }
+
+    #[test]
+    fn list_socket_paths_filters_to_matching_socket_files() {
+        let dir = temp_test_dir();
+        let valid_socket = dir.join("rmpc-100.sock");
+        let invalid_socket_name = dir.join("other-100.sock");
+        let regular_file = dir.join("rmpc-200.sock");
+
+        let listener_valid = UnixListener::bind(&valid_socket).expect("valid socket should bind");
+        let listener_invalid =
+            UnixListener::bind(&invalid_socket_name).expect("invalid-name socket should bind");
+        std::fs::write(&regular_file, b"not a socket").expect("regular file should be created");
+
+        let paths = list_socket_paths_in(&dir).expect("socket listing should succeed");
+        assert!(paths.iter().any(|p| p == &valid_socket));
+        assert!(!paths.iter().any(|p| p == &invalid_socket_name));
+        assert!(!paths.iter().any(|p| p == &regular_file));
+
+        drop(listener_valid);
+        drop(listener_invalid);
+        std::fs::remove_dir_all(&dir).expect("test dir should be removed");
     }
 }

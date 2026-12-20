@@ -200,10 +200,7 @@ fn parse_album_art_loader_output(file: String, stdout: Vec<u8>) -> Result<LoadAl
                 log::warn!("Unknown album art loader output key: {k} with value: {v}");
             }
             None => {
-                break LoadAlbumArtResult::Failure {
-                    file,
-                    message: "missing album art loader action".to_string(),
-                };
+                log::warn!("Unknown album art loader output line: {trimmed}");
             }
         }
     };
@@ -213,6 +210,8 @@ fn parse_album_art_loader_output(file: String, stdout: Vec<u8>) -> Result<LoadAl
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use crossbeam::channel;
 
     use crate::{
@@ -344,6 +343,124 @@ mod tests {
                 assert!(message.contains("unknown album art loader action"));
             }
             other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_supports_displaydefault_action() {
+        let stdout = b"action: displaydefault\n".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::DisplayDefault { file } => {
+                assert_eq!(file, "song.mp3");
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_supports_fallback_action() {
+        let stdout = b"action: fallback\n".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Fallback { file } => {
+                assert_eq!(file, "song.mp3");
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_reports_short_binary_payload() {
+        let stdout = b"size: 4\naction: display\nab".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Failure { message, .. } => {
+                assert!(message.contains("failed to read album art loader binary data"));
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_reports_invalid_output_at_eof() {
+        let stdout = Vec::new();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Failure { message, .. } => {
+                assert_eq!(message, "invalid album art loader output");
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_album_art_output_ignores_non_key_value_line() {
+        let stdout = b"not-a-key-value-line\naction: fallback\n".to_vec();
+        let result = parse_album_art_loader_output("song.mp3".to_string(), stdout)
+            .expect("parser should not error");
+
+        match result {
+            LoadAlbumArtResult::Fallback { file } => {
+                assert_eq!(file, "song.mp3");
+            }
+            other => panic!("unexpected parse result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_album_art_reports_failure_for_empty_loader() {
+        let (tx, _rx) = channel::unbounded::<ClientRequest>();
+        let req = WorkRequest::LoadAlbumArt { file: "song.mp3".to_string(), loader: Arc::new(vec![]) };
+        let result = handle_work_request(req, &tx, &cli_config(), None).expect("request should complete");
+
+        match result {
+            WorkDone::AlbumArtLoaded { result: LoadAlbumArtResult::Failure { message, .. } } => {
+                assert!(message.contains("no album art loader specified"));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_album_art_reports_failure_for_loader_execution_error() {
+        let (tx, _rx) = channel::unbounded::<ClientRequest>();
+        let req = WorkRequest::LoadAlbumArt {
+            file: "song.mp3".to_string(),
+            loader: Arc::new(vec!["/definitely/missing/program".to_string()]),
+        };
+        let result = handle_work_request(req, &tx, &cli_config(), None).expect("request should complete");
+
+        match result {
+            WorkDone::AlbumArtLoaded { result: LoadAlbumArtResult::Failure { message, .. } } => {
+                assert!(message.contains("failed to execute album art loader"));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_album_art_reports_failure_for_non_zero_exit() {
+        let (tx, _rx) = channel::unbounded::<ClientRequest>();
+        let req = WorkRequest::LoadAlbumArt {
+            file: "song.mp3".to_string(),
+            loader: Arc::new(vec!["/bin/sh".to_string(), "-c".to_string(), "exit 5".to_string()]),
+        };
+        let result = handle_work_request(req, &tx, &cli_config(), None).expect("request should complete");
+
+        match result {
+            WorkDone::AlbumArtLoaded { result: LoadAlbumArtResult::Failure { message, .. } } => {
+                assert!(message.contains("exited with a non-zero exit code"));
+            }
+            other => panic!("unexpected result: {other:?}"),
         }
     }
 }
