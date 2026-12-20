@@ -562,7 +562,7 @@ mod test {
                     assert_eq!(input.value, "ello");
                     assert_eq!(input.cursor, 0);
                 }
-                _ => panic!("Expected NoChange"),
+                _ => panic!("Expected Pop"),
             }
         }
 
@@ -1037,13 +1037,13 @@ mod test {
         }
 
         #[test]
-        fn delete_to_end_at_end_deletes_last_grapheme_due_to_current_behavior() {
+        fn delete_to_end_at_end_has_no_change() {
             let s = "hello";
             let mut input = make_input(s, s.len()); // cursor at end
             let res = input.handle_input(Some(InputEvent::DeleteToEnd));
             match res {
                 InputResultEvent::NoChange => {}
-                _ => panic!("Expected Pop"),
+                _ => panic!("Expected NoChange"),
             }
         }
 
@@ -1365,6 +1365,99 @@ mod test {
             assert_eq!(input.cursor, s.len());
             let _ = input.handle_input(Some(InputEvent::Start));
             assert_eq!(input.cursor, 0);
+        }
+    }
+
+    mod push {
+        use super::*;
+
+        #[test]
+        fn push_inserts_char_and_returns_push() {
+            let mut input = make_input("helo", 2);
+
+            let res = input.handle_input(Some(InputEvent::Push('l')));
+
+            match res {
+                InputResultEvent::Push => {
+                    assert_eq!(input.value, "hello");
+                    assert_eq!(input.cursor, 3);
+                }
+                _ => panic!("Expected Push"),
+            }
+        }
+
+        #[test]
+        fn push_inside_grapheme_snaps_to_cluster_start_before_insert() {
+            let mut input = make_input("y̆es", 1);
+
+            let res = input.handle_input(Some(InputEvent::Push('X')));
+
+            match res {
+                InputResultEvent::Push => {
+                    assert_eq!(input.value, "Xy̆es");
+                    assert_eq!(input.cursor, 1);
+                }
+                _ => panic!("Expected Push"),
+            }
+        }
+    }
+
+    mod spans {
+        use ratatui::style::Style;
+
+        use super::*;
+
+        #[test]
+        fn returns_empty_when_reserved_width_consumes_all_columns() {
+            let mut input = make_input("abc", 1);
+
+            let spans = input.as_spans(Some(">"), 2_usize, Style::default(), false);
+
+            assert!(spans.is_empty());
+            assert_eq!(input.visible_slice, 0..0);
+        }
+
+        #[test]
+        fn appends_cursor_block_when_active_and_cursor_at_end() {
+            let mut input = make_input("abc", 3);
+
+            let spans = input.as_spans(None, 10_usize, Style::default(), true);
+            let rendered = spans.iter().map(|s| s.content.as_ref()).collect::<String>();
+
+            assert!(rendered.ends_with('█'));
+        }
+
+        #[test]
+        fn updates_visible_window_when_cursor_moves_past_end() {
+            let mut input = make_input("abcdef", 0);
+            let _ = input.as_spans(None, 3_usize, Style::default(), false);
+            assert_eq!(input.visible_slice, 0..3);
+
+            input.cursor = 6;
+            let _ = input.as_spans(None, 3_usize, Style::default(), false);
+
+            assert_eq!(input.visible_slice.end, 6);
+            assert!(input.visible_slice.start > 0);
+        }
+    }
+
+    mod helpers {
+        use super::*;
+
+        #[test]
+        fn snap_to_grapheme_start_clamps_inside_cluster() {
+            assert_eq!(snap_to_grapheme_start("y̆es", 1), 0);
+        }
+
+        #[test]
+        fn next_grapheme_end_advances_to_following_grapheme_end() {
+            assert_eq!(next_grapheme_end("y̆es", 1), 4);
+        }
+
+        #[test]
+        fn fill_to_end_respects_available_columns() {
+            assert_eq!(fill_to_end("hello", 0, 3), 3);
+            assert_eq!(fill_to_end("hello", 2, 2), 4);
         }
     }
 }

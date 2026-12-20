@@ -39,6 +39,13 @@ All notable changes to this project will be documented in this file.
   position fallback, and invalid-image errors.
 - Ueberzug image backend now persists refreshed daemon PIDs after spawn/restart, and has regression
   coverage for socket-path and JSON payload formatting contracts.
+- Input buffer tests now align assertion messages with actual expected behavior and add focused
+  regression coverage for push insertion, grapheme-aware span rendering windows, and helper
+  grapheme boundary functions.
+- Input key-event mapping now has direct regression coverage for movement/delete shortcuts,
+  unmapped keys, and current multi-modifier precedence behavior.
+- Input manager now uses explicit buffer replacement in `create_buffer` and has regression coverage
+  for mode resets, insert-vs-normal input handling, and buffer wrapper forwarding behavior.
 
 ## [0.12.0] - 2026-12-06
 
