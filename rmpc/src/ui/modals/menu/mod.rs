@@ -565,36 +565,6 @@ fn create_duplicate_songs_modal<'a>(
         .build()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{non_empty_trimmed, parse_validated_rating};
-
-    #[test]
-    fn parse_validated_rating_trims_and_validates() {
-        assert_eq!(
-            parse_validated_rating(" 5 ", 1, 10).expect("expected valid rating after trimming"),
-            "5"
-        );
-        assert!(parse_validated_rating("x", 1, 10).is_err());
-        assert_eq!(
-            parse_validated_rating("0", 1, 10).expect_err("expected below-min rating to fail"),
-            "min"
-        );
-        assert_eq!(
-            parse_validated_rating("11", 1, 10)
-                .expect_err("expected above-max rating to fail"),
-            "max"
-        );
-    }
-
-    #[test]
-    fn non_empty_trimmed_rejects_blank_values() {
-        assert_eq!(non_empty_trimmed(" playlist "), Some("playlist".to_string()));
-        assert_eq!(non_empty_trimmed("   "), None);
-        assert_eq!(non_empty_trimmed(""), None);
-    }
-}
-
 pub fn create_delete_modal<'a>(
     song_paths: HashSet<String>,
     confirmation: bool,
@@ -744,4 +714,34 @@ where
         })
         .list_section(ctx, |section| Some(section.item("Cancel", |_ctx| Ok(()))))
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{non_empty_trimmed, parse_validated_rating};
+
+    #[test]
+    fn parse_validated_rating_trims_and_validates() {
+        assert_eq!(
+            parse_validated_rating(" 5 ", 1, 10).expect("expected valid rating after trimming"),
+            "5"
+        );
+        assert!(parse_validated_rating("x", 1, 10).is_err());
+        assert_eq!(
+            parse_validated_rating("0", 1, 10).expect_err("expected below-min rating to fail"),
+            "min"
+        );
+        assert_eq!(
+            parse_validated_rating("11", 1, 10)
+                .expect_err("expected above-max rating to fail"),
+            "max"
+        );
+    }
+
+    #[test]
+    fn non_empty_trimmed_rejects_blank_values() {
+        assert_eq!(non_empty_trimmed(" playlist "), Some("playlist".to_string()));
+        assert_eq!(non_empty_trimmed("   "), None);
+        assert_eq!(non_empty_trimmed(""), None);
+    }
 }
