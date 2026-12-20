@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "rmpc"
-version = "0.12.0"
+version = "0.13.0-ibiscum.1"
 dependencies = [
  "ansi_colours",
  "anyhow",

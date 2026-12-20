@@ -2,13 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.13.0-ibiscum.1]
 
 ### Added
+
+- Added focused regression coverage for `ui/dirstack` path conversion/display behavior, stack helper
+  methods, state navigation/scroll edge cases, and walk traversal edge cases.
 
 ### Changed
 
 ### Fixed
+
+- `Dir::remove_all_marked` now removes marked entries in descending-index order so adjacent marked
+  rows are no longer skipped during deletion.
+- `DirOrSong` directory formatting now renders empty names as `Untitled`, aligning list rendering,
+  filtering, and formatted output behavior.
+- `DirStack::insert_or_append` now selects the first item when appending into an existing empty
+  directory that becomes non-empty, matching `insert` selection behavior.
+- `DirState::select` now keeps selection as `None` when content length is explicitly zero.
 
 ## [0.12.0] - 2026-12-06
 
