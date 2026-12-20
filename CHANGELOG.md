@@ -46,6 +46,13 @@ All notable changes to this project will be documented in this file.
   unmapped keys, and current multi-modifier precedence behavior.
 - Input manager now uses explicit buffer replacement in `create_buffer` and has regression coverage
   for mode resets, insert-vs-normal input handling, and buffer wrapper forwarding behavior.
+- `Ctx` now has direct regression coverage for sticker-fetch queueing semantics, supported-mode
+  gating, and disconnected `query_sync` error handling; also simplifies `StickersSupport`→`bool`
+  conversion and fixes a crossbeam comment typo.
+- Main-entry helper coverage now includes MPD_HOST credential masking and config hot-reload gating
+  helper behavior used by debug/startup paths.
+- Build script artifact directory resolution now returns explicit I/O errors instead of panicking
+  on missing manifest parent paths, and man/completion generation reuses that shared helper.
 
 ## [0.12.0] - 2026-12-06
 
