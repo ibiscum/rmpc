@@ -155,7 +155,7 @@ mod tests {
         let err =
             parse_socket_command("{ definitely not valid json }").expect_err("invalid json should fail");
         let err_message = err.to_string();
-        assert!(!err_message.is_empty());
+        assert_ne!(err_message, "");
         assert!(!err_message.contains("Empty socket command payload"));
     }
 
