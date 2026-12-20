@@ -1,10 +1,7 @@
 use std::{
     collections::VecDeque,
     io::{self, Write},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     thread::Builder,
     time::Duration,
 };
@@ -42,13 +39,11 @@ pub fn init(
         .spawn(move || client_task(&client_rx, &event_tx, client, &config))
 }
 
-static HEALTHY: AtomicBool = AtomicBool::new(true);
-
 macro_rules! health {
-    ($e:expr, $msg:literal) => {
+    ($healthy:expr, $e:expr, $msg:literal) => {
         {
-            if HEALTHY.load(Ordering::Relaxed) == false {
-                log::error!("Client is not healhty. Trying to end threads and reconnect");
+            if !$healthy.load(Ordering::Relaxed) {
+                log::error!("Client is not healthy. Trying to end threads and reconnect");
                 break;
             }
 
@@ -56,7 +51,7 @@ macro_rules! health {
                 Ok(v) => v,
                 Err(e) => {
                     log::error!(error:? = e; $msg);
-                    HEALTHY.store(false, Ordering::Relaxed);
+                    $healthy.store(false, Ordering::Relaxed);
                     break;
                 }
             }
@@ -88,11 +83,12 @@ fn client_task(
 
     std::thread::scope(|s| {
         client_return_tx.send(client).expect("Client init to succeed");
+        let healthy = Arc::new(std::sync::atomic::AtomicBool::new(true));
 
         loop {
             log::trace!(first_loop; "Starting worker threads");
 
-            HEALTHY.store(true, Ordering::Relaxed);
+            healthy.store(true, Ordering::Relaxed);
 
             let _ = client_received_rx.try_iter().collect::<Vec<_>>();
 
@@ -111,38 +107,51 @@ fn client_task(
             if is_client_ok {
                 let mut client_write =
                     client.stream.try_clone().expect("Client write clone to succeed");
+                let healthy_idle = Arc::clone(&healthy);
 
                 let idle = Builder::new()
                     .name("idle".to_string())
                     .spawn_scoped(s, move || {
                         'outer: loop {
                             log::trace!("Waiting to acquire client");
-                            let client = health!(client_return_rx.recv(), "Failed to receive client from request thread");
+                            let client = health!(
+                                healthy_idle,
+                                client_return_rx.recv(),
+                                "Failed to receive client from request thread"
+                            );
                             let mut client = ClientDropGuard::new(client_return_tx, client);
                             let timeout = config.mpd_idle_read_timeout_ms;
                             log::trace!(timeout:?; "Successfully acquired client, setting read timeout");
 
-                            health!(client.set_read_timeout(config.mpd_idle_read_timeout_ms), "Failed to set read timeout for idle client");
+                            health!(
+                                healthy_idle,
+                                client.set_read_timeout(config.mpd_idle_read_timeout_ms),
+                                "Failed to set read timeout for idle client"
+                            );
 
                             log::trace!("Read timeout set, entering idle state");
-                            health!(client.enter_idle(None), "Failed to enter idle state");
+                            health!(healthy_idle, client.enter_idle(None), "Failed to enter idle state");
 
                             log::trace!("Sending client received confirmation");
-                            health!(client_received_tx.send_timeout((), Duration::from_secs(3)), "Failed to send client received confirmation");
+                            health!(
+                                healthy_idle,
+                                client_received_tx.send_timeout((), Duration::from_secs(3)),
+                                "Failed to send client received confirmation"
+                            );
 
                             log::trace!("Idle confirmation sent, waiting for events");
                             let events: Vec<IdleEvent> = loop {
                                 match client.read_response() {
                                     Ok(events) => break events,
                                     Err(MpdError::TimedOut(err)) => {
-                                        if !HEALTHY.load(Ordering::Relaxed) {
+                                        if !healthy_idle.load(Ordering::Relaxed) {
                                             log::warn!(err:?; "Not healthy. Reading idle events timed out");
                                             break 'outer;
                                         }
                                     }
                                     Err(err) => {
                                         log::error!(err:?; "Encountered error while reading idle events");
-                                        HEALTHY.store(false, Ordering::Relaxed);
+                                        healthy_idle.store(false, Ordering::Relaxed);
                                         break 'outer
                                     }
                                 }
@@ -159,7 +168,11 @@ fn client_task(
                             log::trace!("Stopping idle, dropping client");
                             drop(client);
                             log::trace!("Client dropped, waiting for confirmation");
-                            health!(client_received_rx.recv_timeout(Duration::from_secs(3)), "Did not receive confirmation from worker thread");
+                            health!(
+                                healthy_idle,
+                                client_received_rx.recv_timeout(Duration::from_secs(3)),
+                                "Did not receive confirmation from worker thread"
+                            );
                             log::trace!("Confirmation received");
                         }
                         log::trace!("idle loop ended");
@@ -168,6 +181,7 @@ fn client_task(
 
                 try_skip!(client_return_tx.send(client), "Failed to request for client idle");
                 try_break!(client_received_rx.recv(), "Idle confirmation failed");
+                let healthy_work = Arc::clone(&healthy);
 
                 let work = Builder::new()
                     .name("request".to_string())
@@ -178,45 +192,69 @@ fn client_task(
                             log::trace!("Waiting for client requests");
                             let msg = select! {
                                 recv(request_rx) -> msg => {
-                                    health!(msg, "Failed to receive client request")
+                                    health!(healthy_work, msg, "Failed to receive client request")
                                 }
                                 recv(client_return_rx) -> client => {
                                     let client = match client {
                                         Ok(client) => ClientDropGuard::new(client_return_tx, client),
                                         Err(err) => {
                                             log::error!(err:?; "Failed to receive client from idle thread");
-                                            HEALTHY.store(false, Ordering::Relaxed);
+                                            healthy_work.store(false, Ordering::Relaxed);
                                             break;
                                         }
                                     };
 
-                                    if !HEALTHY.load(Ordering::Relaxed) {
+                                    if !healthy_work.load(Ordering::Relaxed) {
                                         log::error!("Received client from idle thread while not healthy. Breaking the loop.");
                                         break;
                                     }
 
                                     log::trace!(client:?; "Received client from idle. No work to do. Sending it back.");
-                                    health!(client_received_tx.send_timeout((), Duration::from_secs(3)), "Failed to send client received confirmation");
+                                    health!(
+                                        healthy_work,
+                                        client_received_tx.send_timeout((), Duration::from_secs(3)),
+                                        "Failed to send client received confirmation"
+                                    );
                                     drop(client);
                                     log::trace!("Waiting for confirmation from idle thread");
-                                    health!(client_received_rx.recv_timeout(Duration::from_secs(3)), "Did not receive confirmation from idle thread");
+                                    health!(
+                                        healthy_work,
+                                        client_received_rx.recv_timeout(Duration::from_secs(3)),
+                                        "Did not receive confirmation from idle thread"
+                                    );
                                     continue;
                                 }
                             };
                             buffer.push_back(msg);
 
                             log::trace!(buffer:?; "Got requests. Trying to receive client from idle thread");
-                            health!(client_write.write_all(b"noidle\n"), "Failed to write noidle command to MPD");
+                            health!(
+                                healthy_work,
+                                client_write.write_all(b"noidle\n"),
+                                "Failed to write noidle command to MPD"
+                            );
                             log::trace!("Sent noidle command to MPD");
 
-                            let client = health!(client_return_rx.recv(), "Failed to receive client from idle thread");
+                            let client = health!(
+                                healthy_work,
+                                client_return_rx.recv(),
+                                "Failed to receive client from idle thread"
+                            );
                             let mut client = ClientDropGuard::new(client_return_tx, client);
                             log::trace!("Successfully received client from idle thread. Sending confirmation.");
 
-                            health!(client_received_tx.send_timeout((), Duration::from_secs(3)), "Failed to send client received confirmation");
+                            health!(
+                                healthy_work,
+                                client_received_tx.send_timeout((), Duration::from_secs(3)),
+                                "Failed to send client received confirmation"
+                            );
 
                             log::trace!(timeout:? = config.mpd_read_timeout; "Setting read timeout");
-                            health!(client.set_read_timeout(Some(config.mpd_read_timeout)), "Failed to set read timeout");
+                            health!(
+                                healthy_work,
+                                client.set_read_timeout(Some(config.mpd_read_timeout)),
+                                "Failed to set read timeout"
+                            );
 
                             while let Some(request) = buffer.pop_front() {
                                 while let Ok(request) = request_rx.try_recv() {
@@ -232,6 +270,7 @@ fn client_task(
                                 match handle_client_request(&mut client, event_tx, request) {
                                     Ok(result) => {
                                         health!(
+                                            healthy_work,
                                             event_tx.send(AppEvent::WorkDone(Ok(result))),
                                             "Failed to send work done success event"
                                         );
@@ -239,13 +278,22 @@ fn client_task(
                                     Err(err) => match err.downcast_ref::<MpdError>() {
                                         Some(MpdError::TimedOut(err)) => {
                                             status_error!(err:?; "Reading response from MPD timed out, will try to reconnect");
-                                            health!(client.reconnect(), "Failed to reconnect");
-                                            health!(client.set_write_timeout(Some(config.mpd_write_timeout)), "Failed to set write timeout");
-                                            client_write = health!(client.stream.try_clone(), "Client write clone to succeed");
+                                            health!(healthy_work, client.reconnect(), "Failed to reconnect");
+                                            health!(
+                                                healthy_work,
+                                                client.set_write_timeout(Some(config.mpd_write_timeout)),
+                                                "Failed to set write timeout"
+                                            );
+                                            client_write = health!(
+                                                healthy_work,
+                                                client.stream.try_clone(),
+                                                "Client write clone to succeed"
+                                            );
                                         },
                                         _ => {
                                             log::error!(error:? = err; "Failed to handle client request");
                                             health!(
+                                                healthy_work,
                                                 event_tx.send(AppEvent::WorkDone(Err(err))),
                                                 "Failed to send work done error event"
                                             );
@@ -257,11 +305,15 @@ fn client_task(
                             log::trace!("All requests processed, returning client to idle thread");
                             drop(client);
                             log::trace!("Client returned to idle thread. Waiting for confirmation");
-                            health!(client_received_rx.recv_timeout(Duration::from_secs(3)), "Did not receive confirmation from idle thread");
+                            health!(
+                                healthy_work,
+                                client_received_rx.recv_timeout(Duration::from_secs(3)),
+                                "Did not receive confirmation from idle thread"
+                            );
                         }
 
                         log::error!("Work loop ended. Shutting down MPD client.");
-                        HEALTHY.store(false, Ordering::Relaxed);
+                        healthy_work.store(false, Ordering::Relaxed);
                         try_skip!(client_write.shutdown_both(), "Failed to shutdown MPD client");
                     })
                     .expect("failed to spawn thread");
@@ -334,13 +386,7 @@ fn check_connection(
     event_tx: &Sender<AppEvent>,
     config: &Config,
 ) -> bool {
-    if first_loop {
-        true
-    } else if client.reconnect().is_ok() {
-        // empty the work queue after reconnect as they might no longer be
-        // relevant
-        let _ = client_rx.try_iter().collect::<Vec<_>>();
-        try_skip!(event_tx.send(AppEvent::Reconnected), "Failed to send reconnected event");
+    let set_timeouts = |client: &mut Client<'_>| {
         if let Err(err) = client.set_read_timeout(Some(config.mpd_read_timeout)) {
             log::error!(error:? = err; "Failed to set read timeout");
             return false;
@@ -350,6 +396,16 @@ fn check_connection(
             return false;
         }
         true
+    };
+
+    if first_loop {
+        set_timeouts(client)
+    } else if client.reconnect().is_ok() {
+        // empty the work queue after reconnect as they might no longer be
+        // relevant
+        let _ = client_rx.try_iter().collect::<Vec<_>>();
+        try_skip!(event_tx.send(AppEvent::Reconnected), "Failed to send reconnected event");
+        set_timeouts(client)
     } else {
         false
     }
@@ -368,12 +424,64 @@ fn handle_client_request(
         }),
         ClientRequest::Command(command) => {
             (command.callback)(event_tx, client)?;
+            // Nothing more to do after executing the command
             Ok(WorkDone::None)
         }
         ClientRequest::QuerySync(query) => {
             let result = (query.callback)(client)?;
             query.tx.send(result)?;
+            // The result has been sent, nothing more to do
             Ok(WorkDone::None)
+
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::should_skip_request;
+    use crate::shared::{events::ClientRequest, mpd_query::MpdQuery};
+
+    fn query(id: &'static str, replace_id: Option<&'static str>) -> ClientRequest {
+        ClientRequest::Query(MpdQuery {
+            id,
+            replace_id,
+            target: None,
+            callback: Box::new(|_| unreachable!("query callback is not used in dedupe tests")),
+        })
+    }
+
+    #[test]
+    fn skips_query_when_replace_id_matches() {
+        let mut buffer = VecDeque::new();
+        buffer.push_back(query("status", Some("global")));
+
+        assert!(should_skip_request(&buffer, &query("status", Some("global"))));
+    }
+
+    #[test]
+    fn does_not_skip_query_when_replace_id_differs() {
+        let mut buffer = VecDeque::new();
+        buffer.push_back(query("status", Some("first")));
+
+        assert!(!should_skip_request(&buffer, &query("status", Some("second"))));
+    }
+
+    #[test]
+    fn does_not_skip_non_query_requests() {
+        let mut buffer = VecDeque::new();
+        buffer.push_back(query("status", Some("global")));
+
+        let request = ClientRequest::QuerySync(crate::shared::mpd_query::MpdQuerySync {
+            callback: Box::new(|_| {
+                unreachable!("query sync callback is not used in dedupe tests")
+            }),
+            tx: crossbeam::channel::bounded(1).0,
+        });
+
+        assert!(!should_skip_request(&buffer, &request));
     }
 }

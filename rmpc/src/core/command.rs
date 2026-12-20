@@ -18,6 +18,7 @@ use rmpc_mpd::{
     single_or_range::SingleOrRange,
 };
 use rmpc_shared::version::Version;
+use thiserror::Error;
 
 use crate::{
     config::{
@@ -37,6 +38,22 @@ use crate::{
 };
 
 type CommandFn = Box<dyn FnOnce(&Sender<AppEvent>, &mut Client<'_>) -> Result<()> + Send + 'static>;
+
+#[derive(Debug, Error)]
+#[error("Command exited with code {code}")]
+pub struct CommandExit {
+    code: i32,
+}
+
+impl CommandExit {
+    pub const fn new(code: i32) -> Self {
+        Self { code }
+    }
+
+    pub const fn code(&self) -> i32 {
+        self.code
+    }
+}
 
 impl Command {
     pub fn execute(mut self, config: &CliConfig) -> Result<CommandFn> {
@@ -115,7 +132,7 @@ impl Command {
                     println!("{}", serde_json::ser::to_string(&queue)?);
                     Ok(())
                 } else {
-                    std::process::exit(1);
+                    Err(CommandExit::new(1).into())
                 }
             })),
             Command::ListAll { files } => Ok(Box::new(|_, client| {
@@ -222,8 +239,7 @@ impl Command {
             {
                 Ok(Box::new(move |_, client| {
                     let Some(MpdConfig { music_directory, .. }) = client.config() else {
-                        status_error!("Cannot add absolute path without socket connection to MPD");
-                        return Ok(());
+                        bail!("Cannot add absolute path without socket connection to MPD");
                     };
 
                     let dir = music_directory.clone();
@@ -326,13 +342,11 @@ impl Command {
 
                     ytdlp::init_and_download(&config, &url, |path| {
                         client.noidle()?;
-                        if let Err(err) = client.add_downloaded_file_to_queue(
+                        client.add_downloaded_file_to_queue(
                             path,
                             config.cache_dir.as_deref(),
                             position,
-                        ) {
-                            eprintln!("Failed to add downloaded file to queue: {err}");
-                        }
+                        )?;
                         client.enter_idle(Some(IdleEvent::Message))?;
                         Ok(())
                     })?;
@@ -417,7 +431,7 @@ impl Command {
                         Ok(())
                     } else {
                         println!("Song with path '{path}' not found.");
-                        std::process::exit(1);
+                        Err(CommandExit::new(1).into())
                     }
                 }))
             }
@@ -428,7 +442,7 @@ impl Command {
                         songs.push(song);
                     } else {
                         println!("Song with path '{path}' not found.");
-                        std::process::exit(1);
+                        return Err(CommandExit::new(1).into());
                     }
                 }
                 println!("{}", serde_json::ser::to_string(&songs)?);
@@ -440,7 +454,7 @@ impl Command {
                     println!("{}", serde_json::ser::to_string(&song)?);
                     Ok(())
                 } else {
-                    std::process::exit(1);
+                    Err(CommandExit::new(1).into())
                 }
             })),
             Command::Mount { name, path } => {
@@ -457,13 +471,13 @@ impl Command {
             })),
             Command::AlbumArt { output } => Ok(Box::new(move |_, client| {
                 let Some(song) = client.get_current_song()? else {
-                    std::process::exit(3);
+                    return Err(CommandExit::new(3).into());
                 };
 
                 let album_art = client.find_album_art(&song.file, AlbumArtOrder::EmbeddedFirst)?;
 
                 let Some(album_art) = album_art else {
-                    std::process::exit(2);
+                    return Err(CommandExit::new(2).into());
                 };
 
                 if &output == "-" {
@@ -493,7 +507,7 @@ impl Command {
                             println!("{}", serde_json::ser::to_string(&sticker)?);
                         }
                         None => {
-                            std::process::exit(1);
+                            return Err(CommandExit::new(1).into());
                         }
                     }
                     Ok(())
@@ -660,4 +674,41 @@ pub fn create_env<'a>(
     result.push(("STATE".to_owned(), ctx.status.state.to_string()));
 
     result
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::run_external_blocking;
+
+    #[test]
+    fn run_external_blocking_rejects_empty_command() {
+        let err = run_external_blocking(&[], &[], Vec::<(&str, &str)>::new()).unwrap_err();
+        assert!(err.to_string().contains("Invalid command"));
+    }
+
+    #[test]
+    fn run_external_blocking_rejects_missing_placeholder_args() {
+        let command = vec!["printf".to_string(), "{}".to_string(), "{}".to_string()];
+        let args = vec!["first".to_string()];
+        let err =
+            run_external_blocking(&command, &args, Vec::<(&str, &str)>::new()).unwrap_err();
+        assert!(err.to_string().contains("Not enough arguments provided for command"));
+    }
+
+    #[test]
+    fn run_external_blocking_rejects_extra_placeholder_args() {
+        let command = vec!["printf".to_string(), "{}".to_string()];
+        let args = vec!["first".to_string(), "second".to_string()];
+        let err =
+            run_external_blocking(&command, &args, Vec::<(&str, &str)>::new()).unwrap_err();
+        assert!(err.to_string().contains("Too many arguments provided for command"));
+    }
+
+    #[test]
+    fn run_external_blocking_runs_successfully() {
+        let command = vec!["printf".to_string(), "{}".to_string()];
+        let args = vec!["ok".to_string()];
+        run_external_blocking(&command, &args, Vec::<(&str, &str)>::new()).unwrap();
+    }
 }

@@ -140,8 +140,8 @@ where
 
     /// Schedules a job to run after the specified duration.
     /// A job must guarantee that it will not block the scheduler.
-    /// If job with given ID already exists, it will be replaced with the new
-    /// one.
+    /// If a task with the given ID already exists (one-shot or repeated), it
+    /// will be replaced with the new one.
     pub(crate) fn schedule_replace(
         &self,
         id: Id,
@@ -182,7 +182,7 @@ where
     /// Schedule a repeated job to run at the specified interval.
     /// First run will happen after the specified interval.
     /// A job must guarantee that it will not block the scheduler.
-    /// Returns a guard that cancels the job when dropped. Caencellation does
+    /// Returns a guard that cancels the job when dropped. Cancellation does
     /// not guarantee that the job will not run at least once more.
     #[must_use = "When the return value is dropped the job is cancelled"]
     pub(crate) fn repeated(
@@ -250,11 +250,27 @@ impl<T> JobOrRepeatedJob<T> {
             JobOrRepeatedJob::RepeatedJob(job) => job.run_at,
         }
     }
+
+    fn id(&self) -> Id {
+        match self {
+            JobOrRepeatedJob::Job(job) => job.id,
+            JobOrRepeatedJob::RepeatedJob(job) => job.id,
+        }
+    }
+
+    fn kind_order(&self) -> u8 {
+        match self {
+            JobOrRepeatedJob::Job(_) => 0,
+            JobOrRepeatedJob::RepeatedJob(_) => 1,
+        }
+    }
 }
 
 impl<T> PartialEq for JobOrRepeatedJob<T> {
     fn eq(&self, other: &Self) -> bool {
         self.run_at() == other.run_at()
+            && self.id() == other.id()
+            && self.kind_order() == other.kind_order()
     }
 }
 impl<T> Eq for JobOrRepeatedJob<T> {}
@@ -266,7 +282,10 @@ impl<T> PartialOrd for JobOrRepeatedJob<T> {
 }
 impl<T> Ord for JobOrRepeatedJob<T> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.run_at().cmp(&other.run_at())
+        self.run_at()
+            .cmp(&other.run_at())
+            .then_with(|| self.id().cmp(&other.id()))
+            .then_with(|| self.kind_order().cmp(&other.kind_order()))
     }
 }
 
@@ -275,11 +294,15 @@ impl<T> Ord for JobOrRepeatedJob<T> {
 mod tests {
     use std::{
         collections::VecDeque,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc,
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
         time::{Duration, Instant},
     };
 
-    use super::{Scheduler, TimeProvider};
+    use super::{JobOrRepeatedJob, Scheduler, TimeProvider, job::Job, repeated_job::RepeatedJob};
     use crate::shared::id;
 
     #[derive(Clone, Debug)]
@@ -546,5 +569,122 @@ mod tests {
         scheduler.stop();
 
         assert_eq!(*results.lock().unwrap(), vec![1, 2, 11, 22, 3, 4, 11, 22, 5, 6]);
+    }
+
+    #[test]
+    fn mixed_job_types_with_same_run_at_are_not_equal() {
+        let now = Instant::now();
+        let same_id = id::new();
+        let one_shot = JobOrRepeatedJob::Job(Job::new(
+            same_id,
+            Duration::from_nanos(1),
+            now,
+            |()| Ok(()),
+        ));
+        let repeated = JobOrRepeatedJob::RepeatedJob(RepeatedJob::new(
+            same_id,
+            Duration::from_nanos(1),
+            now,
+            |()| Ok(()),
+        ));
+
+        assert_ne!(one_shot, repeated);
+        assert!(one_shot < repeated);
+    }
+
+    #[test]
+    fn cancel_prevents_scheduled_job_execution() {
+        let mut scheduler = Scheduler::new(());
+        let executed = Arc::new(AtomicUsize::new(0));
+        let executed_job = Arc::clone(&executed);
+        let id = id::new();
+
+        scheduler.schedule_replace(id, Duration::from_millis(60), move |()| {
+            executed_job.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        scheduler.cancel(id);
+        scheduler.start();
+        std::thread::sleep(Duration::from_millis(120));
+        scheduler.stop();
+
+        assert_eq!(executed.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn stop_discards_unprocessed_jobs() {
+        let mut scheduler = Scheduler::new(());
+        let executed = Arc::new(AtomicUsize::new(0));
+        let executed_job = Arc::clone(&executed);
+
+        scheduler.schedule(Duration::from_millis(200), move |()| {
+            executed_job.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+
+        scheduler.start();
+        std::thread::sleep(Duration::from_millis(20));
+        scheduler.stop();
+        std::thread::sleep(Duration::from_millis(220));
+
+        assert_eq!(executed.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn scheduler_can_be_restarted() {
+        let mut scheduler = Scheduler::new(());
+        let executed = Arc::new(AtomicUsize::new(0));
+
+        let first = Arc::clone(&executed);
+        scheduler.schedule(Duration::from_millis(10), move |()| {
+            first.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+
+        scheduler.start();
+        scheduler.start();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while executed.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        scheduler.stop();
+
+        let second = Arc::clone(&executed);
+        scheduler.schedule(Duration::from_millis(10), move |()| {
+            second.fetch_add(10, Ordering::SeqCst);
+            Ok(())
+        });
+        scheduler.start();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while executed.load(Ordering::SeqCst) < 11 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        scheduler.stop();
+
+        assert_eq!(executed.load(Ordering::SeqCst), 11);
+    }
+
+    #[test]
+    fn dropping_guard_cancels_repeated_job() {
+        let mut scheduler = Scheduler::new(());
+        let executed = Arc::new(AtomicUsize::new(0));
+        let repeated_executed = Arc::clone(&executed);
+
+        let guard = scheduler.repeated(Duration::from_millis(10), move |()| {
+            repeated_executed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+
+        scheduler.start();
+        while executed.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        drop(guard);
+        let after_drop = executed.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(80));
+        scheduler.stop();
+
+        assert!(executed.load(Ordering::SeqCst) <= after_drop + 1);
     }
 }

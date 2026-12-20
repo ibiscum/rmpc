@@ -67,6 +67,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- `core/client.rs` now closes `handle_client_request` before the local test module so the
+  function correctly returns `Result<WorkDone, anyhow::Error>` instead of implicitly returning `()`
+- CLI command execution now consistently surfaces failures when adding absolute paths without MPD
+  socket config and when `addyt` fails to enqueue a downloaded file; added regression tests for
+  `run_external_blocking` argument-placeholder validation paths
+- CLI command handlers in `core/command.rs` now return typed `Result` errors instead of calling
+  `std::process::exit` directly, while main preserves the same command-specific exit codes
 - Clippy `needless_range_loop` warnings in LRC parser stress tests by iterating over slices instead
   of indexing with range loops
 - Queue `SortByColumn` action description now reports a one-based column number to match config input
@@ -85,6 +92,11 @@ All notable changes to this project will be documented in this file.
 - Scrollbar config now validates symbol vector length (must be exactly 4), aligns runtime/file defaults, and has regression coverage for invalid lengths and style conversion errors
 - Theme style parsing now accepts `none` as a reset color alias, uses explicit HEX parse error context, and has expanded regression coverage for `ToConfigOr`, color parsing edge cases, and color mapping
 - Volume slider config now aligns runtime/file defaults, clarifies optional boundary symbol docs, and adds regression tests for symbol preservation, style modifier mapping, style conversion errors, and serde defaults
+- Scheduler jobs now use `(run_at, id)` ordering/equality for deterministic tie handling, document non-propagating callback failures, and include direct unit coverage for construction, ordering, and error-path execution
+- Scheduler queue ordering now uses `(run_at, id, kind)` for deterministic tie handling between one-shot and repeated tasks, and scheduler tests now cover cancel/drop-cancel, stop-discard, and restart lifecycle behavior
+- Repeated scheduler jobs now require a non-zero interval, use `(run_at, id)` ordering/equality for deterministic ties, document non-propagating callback failures, and include direct unit coverage for scheduling and error paths
+- Added direct scheduler time-provider tests for non-decreasing `now()` behavior and trait-object usage consistency
+- Client worker health state is now per-client-task instead of global static state, initial connection now applies MPD read/write timeouts consistently, and client request dedupe logic has direct unit coverage
 - Cava not following terminal resizes after a modal was closed while playback was paused or stopped
 - Cava and album art drawing over other panes at their old position for ~0.5s while the terminal
   is being resized

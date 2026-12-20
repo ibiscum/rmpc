@@ -342,7 +342,12 @@ fn main() -> Result<()> {
             )?;
             client.set_read_timeout(None)?;
             let (sender, _receiver) = crossbeam::channel::unbounded();
-            result(&sender, &mut client)?;
+            if let Err(err) = result(&sender, &mut client) {
+                if let Some(exit) = err.downcast_ref::<core::command::CommandExit>() {
+                    std::process::exit(exit.code());
+                }
+                return Err(err);
+            }
         }
         None => {
             if args.version {
