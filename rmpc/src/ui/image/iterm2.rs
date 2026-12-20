@@ -112,19 +112,9 @@ fn display(w: &mut impl Write, data: EncodedData) -> Result<()> {
 
     // Adjust for tmux pane position if inside tmux
     let (x, y) = if tmux::is_inside_tmux() {
-        match tmux::pane_position() {
-            Ok(pane_position) => {
-                (aligned_area.x + 1 + pane_position.0, aligned_area.y + 1 + pane_position.1)
-            }
-            Err(err) => {
-                log::error!(
-                    "Failed to get tmux pane position, falling back to unadjusted position, err: {err}"
-                );
-                (aligned_area.x + 1, aligned_area.y + 1)
-            }
-        }
+        resolve_position_with_tmux(aligned_area, tmux::pane_position())
     } else {
-        (aligned_area.x + 1, aligned_area.y + 1)
+        base_position(aligned_area)
     };
 
     // TODO: https://iterm2.com/documentation-images.html
@@ -138,12 +128,128 @@ fn display(w: &mut impl Write, data: EncodedData) -> Result<()> {
     // 256 bytes for the entire sequence. In newer versions of tmux, the
     // limit is 1,048,576 bytes. iTerm2 also imposes a limit of 1,048,576
     // bytes. Finally, send: ESC ] 1337 ; FileEnd ^G
-    tmux_write!(
-        w,
-        "\x1B7\x1b[{y};{x}H\x1b]1337;File=inline=1;size={size};width={img_width_px}px;height={img_height_px}px;preserveAspectRatio=1;doNotMoveCursor=1:{content}\x1B\x5C\x1b\n\x1B8",
-    )?;
+    tmux_write!(w, "{}", build_escape_sequence(x, y, size, img_width_px, img_height_px, &content),)?;
 
     w.flush()?;
 
     Ok(())
+}
+
+#[inline]
+fn base_position(aligned_area: Rect) -> (u16, u16) {
+    (aligned_area.x + 1, aligned_area.y + 1)
+}
+
+#[inline]
+fn resolve_position_with_tmux(
+    aligned_area: Rect,
+    pane_position: std::result::Result<(u16, u16), anyhow::Error>,
+) -> (u16, u16) {
+    let (base_x, base_y) = base_position(aligned_area);
+    match pane_position {
+        Ok((px, py)) => (base_x + px, base_y + py),
+        Err(err) => {
+            log::error!(
+                "Failed to get tmux pane position, falling back to unadjusted position, err: {err}"
+            );
+            (base_x, base_y)
+        }
+    }
+}
+
+#[inline]
+fn build_escape_sequence(
+    x: u16,
+    y: u16,
+    size: usize,
+    img_width_px: u32,
+    img_height_px: u32,
+    content: &str,
+) -> String {
+    format!(
+        "\x1B7\x1b[{y};{x}H\x1b]1337;File=inline=1;size={size};width={img_width_px}px;height={img_height_px}px;preserveAspectRatio=1;doNotMoveCursor=1:{content}\x1B\x5C\x1b\n\x1B8"
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use ratatui::layout::Rect;
+
+    use super::{Iterm2, base_position, build_escape_sequence, resolve_position_with_tmux};
+    use crate::{
+        config::{
+            Size,
+            album_art::{HorizontalAlign, VerticalAlign},
+        },
+        ui::image::Backend,
+    };
+
+    #[test]
+    fn create_data_encodes_non_gif_image() {
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 255])))
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+
+        let data = <Iterm2 as Backend>::create_data(
+            &png,
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap();
+
+        assert!(data.size > 0);
+        assert!(data.img_width_px > 0);
+        assert!(data.img_height_px > 0);
+        assert!(!data.content.is_empty());
+    }
+
+    #[test]
+    fn create_data_returns_error_for_invalid_image_bytes() {
+        let err = <Iterm2 as Backend>::create_data(
+            b"not-an-image",
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap_err();
+
+        assert!(err.to_string().contains("Failed to resize image"));
+    }
+
+    #[test]
+    fn build_escape_sequence_contains_expected_iterm_fields() {
+        let seq = build_escape_sequence(3, 5, 42, 100, 80, "abc");
+
+        assert!(seq.contains("\x1B7"));
+        assert!(seq.contains("\x1B8"));
+        assert!(seq.contains("\x1b[5;3H"));
+        assert!(seq.contains("1337;File=inline=1;size=42;width=100px;height=80px"));
+        assert!(seq.contains("doNotMoveCursor=1:abc"));
+    }
+
+    #[test]
+    fn resolve_position_with_tmux_uses_fallback_on_error() {
+        let aligned = Rect::new(2, 3, 1, 1);
+        let fallback = resolve_position_with_tmux(aligned, Err(anyhow::anyhow!("no pane")));
+        assert_eq!(fallback, base_position(aligned));
+
+        let adjusted = resolve_position_with_tmux(aligned, Ok((10, 20)));
+        assert_eq!(adjusted, (13, 24));
+    }
+
+    #[test]
+    fn hide_writes_clear_sequence() {
+        let mut backend = Iterm2;
+        let mut out = Vec::new();
+        backend.hide(&mut out, Rect::new(0, 0, 2, 1), None).unwrap();
+        assert!(!out.is_empty());
+    }
 }

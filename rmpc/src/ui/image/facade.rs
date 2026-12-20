@@ -102,6 +102,11 @@ impl AlbumArtFacade {
         let data = data.into();
         self.current_album_art = Some(Arc::clone(&data));
 
+        if matches!(self.image_backend, ImageBackend::None) {
+            self.request_queue.clear();
+            return Ok(());
+        }
+
         self.request_queue.push(Arc::clone(&data));
         if self.request_queue.len() > 1 {
             log::debug!("Image encode request already in flight, queueing the new one.");
@@ -263,5 +268,56 @@ impl AlbumArtFacade {
 
     pub fn set_size(&mut self, area: Rect) {
         self.last_size = area;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use ratatui::layout::Rect;
+    use rstest::rstest;
+
+    use super::AlbumArtFacade;
+    use crate::{config::album_art::ImageMethod, ctx::Ctx, tests::fixtures::ctx};
+
+    #[rstest]
+    fn show_with_none_backend_does_not_queue_requests(mut ctx: Ctx) {
+        std::sync::Arc::make_mut(&mut ctx.config).album_art.method = ImageMethod::None;
+        let mut facade = AlbumArtFacade::new(&ctx);
+
+        facade.show(vec![1, 2, 3], &ctx).unwrap();
+        facade.show(vec![4, 5, 6], &ctx).unwrap();
+
+        assert!(facade.request_queue.is_empty());
+        assert!(facade.current_album_art.is_some());
+        assert!(facade.is_showing);
+    }
+
+    #[rstest]
+    fn hide_if_moved_hides_only_when_showing_and_area_changes(mut ctx: Ctx) {
+        std::sync::Arc::make_mut(&mut ctx.config).album_art.method = ImageMethod::None;
+        let mut facade = AlbumArtFacade::new(&ctx);
+        facade.is_showing = true;
+        facade.request_queue.push(std::sync::Arc::new(vec![1]));
+        facade.set_size(Rect::new(0, 0, 10, 10));
+
+        facade.hide_if_moved(Rect::new(0, 0, 10, 10), &ctx).unwrap();
+        assert!(facade.is_showing);
+        assert_eq!(facade.request_queue.len(), 1);
+
+        facade.hide_if_moved(Rect::new(1, 0, 10, 10), &ctx).unwrap();
+        assert!(!facade.is_showing);
+        assert!(facade.request_queue.is_empty());
+    }
+
+    #[rstest]
+    fn cleanup_resets_showing_state_and_backend(mut ctx: Ctx) {
+        std::sync::Arc::make_mut(&mut ctx.config).album_art.method = ImageMethod::None;
+        let mut facade = AlbumArtFacade::new(&ctx);
+        facade.is_showing = true;
+
+        facade.cleanup().unwrap();
+
+        assert!(!facade.is_showing);
     }
 }

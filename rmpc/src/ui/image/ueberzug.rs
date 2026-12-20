@@ -209,16 +209,21 @@ impl UeberzugDaemon {
     fn spawn_daemon_if_needed(&mut self) -> Result<Pid> {
         let Some(pid) = self.pid else {
             let (pid, child) = self.spawn_daemon()?;
-            self.ueberzug_process = Some(child);
+            self.store_spawned_daemon(pid, child);
             return Ok(pid);
         };
         if Self::is_daemon_running(pid) {
             Ok(pid)
         } else {
             let (pid, child) = self.spawn_daemon()?;
-            self.ueberzug_process = Some(child);
+            self.store_spawned_daemon(pid, child);
             Ok(pid)
         }
+    }
+
+    fn store_spawned_daemon(&mut self, pid: Pid, child: Child) {
+        self.pid = Some(pid);
+        self.ueberzug_process = Some(child);
     }
 
     fn read_pid(&self) -> Result<Pid> {
@@ -248,9 +253,7 @@ impl UeberzugSocket {
     }
 
     fn remove_image(&mut self, pid: Pid) -> Result<()> {
-        self.0.write_all(
-            format!(r#"{{"action":"remove","identifier":"{IDENTIFIER}-{pid}"}}"#).as_bytes(),
-        )?;
+        self.0.write_all(remove_image_payload(pid).as_bytes())?;
         self.0.write_all(b"\n")?;
         Ok(())
     }
@@ -260,9 +263,8 @@ impl UeberzugSocket {
         pid: Pid,
         CreateData { x, y, width, height, path }: CreateData,
     ) -> Result<()> {
-        self.0.write_all(format!(r#"{{"action":"add","identifier":"{IDENTIFIER}-{pid}","max_height":{height},"max_width":{width},"path":"{path}","x":{x},"y":{y}}}"#)
-            .as_bytes(),
-        )?;
+        self.0
+            .write_all(add_image_payload(pid, CreateData { x, y, width, height, path }).as_bytes())?;
         self.0.write_all(b"\n")?;
         Ok(())
     }
@@ -289,5 +291,43 @@ impl Pid {
 impl Display for Pid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
+    }
+}
+
+fn remove_image_payload(pid: Pid) -> String {
+    format!(r#"{{"action":"remove","identifier":"{IDENTIFIER}-{pid}"}}"#)
+}
+
+fn add_image_payload(pid: Pid, CreateData { x, y, width, height, path }: CreateData<'_>) -> String {
+    format!(
+        r#"{{"action":"add","identifier":"{IDENTIFIER}-{pid}","max_height":{height},"max_width":{width},"path":"{path}","x":{x},"y":{y}}}"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CreateData, Pid, add_image_payload, remove_image_payload};
+
+    #[test]
+    fn pid_socket_path_format_is_stable() {
+        assert_eq!(Pid(42).as_socket_path(), "/tmp/ueberzugpp-42.socket");
+    }
+
+    #[test]
+    fn remove_payload_contains_expected_action_and_identifier() {
+        let payload = remove_image_payload(Pid(7));
+        assert_eq!(payload, r#"{"action":"remove","identifier":"rmpc-albumart-7"}"#);
+    }
+
+    #[test]
+    fn add_payload_contains_expected_fields() {
+        let payload = add_image_payload(
+            Pid(7),
+            CreateData { path: "/tmp/rmpc/albumart", width: 10, height: 11, x: 2, y: 3 },
+        );
+        assert_eq!(
+            payload,
+            r#"{"action":"add","identifier":"rmpc-albumart-7","max_height":11,"max_width":10,"path":"/tmp/rmpc/albumart","x":2,"y":3}"#
+        );
     }
 }

@@ -182,15 +182,17 @@ fn get_pixel_safe(
 
 #[inline]
 fn truecolor_available() -> bool {
-    if let Ok(value) = std::env::var("COLORTERM") {
-        supports_truecolor(&value)
-    } else {
-        false
-    }
+    truecolor_available_from_env(std::env::var("COLORTERM").ok().as_deref())
+}
+
+#[inline]
+fn truecolor_available_from_env(colorterm: Option<&str>) -> bool {
+    colorterm.is_some_and(supports_truecolor)
 }
 
 #[inline]
 fn supports_truecolor(colorterm: &str) -> bool {
+    let colorterm = colorterm.to_ascii_lowercase();
     colorterm.contains("truecolor") || colorterm.contains("24bit")
 }
 
@@ -213,18 +215,28 @@ mod tests {
         queue,
         style::Color,
     };
-    use image::{DynamicImage, Rgba, RgbaImage};
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
     use ratatui::layout::Rect;
 
     use super::{
+        Block,
         Data,
         average_region_pixel,
         color_from_pixel,
         display_block_image,
         get_pixel_safe,
+        truecolor_available_from_env,
         supports_truecolor,
+        LOWER_HALF_BLOCK,
     };
-    use crate::{config::Size, shared::image::AlignedArea};
+    use crate::{
+        config::{
+            Size,
+            album_art::{HorizontalAlign, VerticalAlign},
+        },
+        shared::image::AlignedArea,
+        ui::image::Backend,
+    };
 
     #[test]
     fn average_region_pixel_returns_black_for_empty_region() {
@@ -252,8 +264,18 @@ mod tests {
     #[test]
     fn supports_truecolor_detects_expected_tokens() {
         assert!(supports_truecolor("truecolor"));
+        assert!(supports_truecolor("TRUECOLOR"));
         assert!(supports_truecolor("24bit"));
+        assert!(supports_truecolor("24BIT"));
         assert!(!supports_truecolor("256color"));
+    }
+
+    #[test]
+    fn truecolor_available_from_env_handles_missing_and_present_values() {
+        assert!(truecolor_available_from_env(Some("truecolor")));
+        assert!(truecolor_available_from_env(Some("24bit")));
+        assert!(!truecolor_available_from_env(Some("xterm-256color")));
+        assert!(!truecolor_available_from_env(None));
     }
 
     #[test]
@@ -290,5 +312,48 @@ mod tests {
 
         assert!(output.windows(save_seq.len()).any(|w| w == save_seq));
         assert!(output.windows(restore_seq.len()).any(|w| w == restore_seq));
+    }
+
+    #[test]
+    fn display_handles_tiny_cell_sizes() {
+        let mut output = Vec::new();
+        let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 255])));
+        let data = Data {
+            image,
+            aligned_area: AlignedArea {
+                area: Rect::new(0, 0, 1, 1),
+                size_px: Size { width: 1, height: 1 },
+                cell_width_px: 0.4,
+                cell_height_px: 1.0,
+            },
+        };
+
+        display_block_image(&mut output, data).unwrap();
+
+        assert!(output.windows(LOWER_HALF_BLOCK.len()).any(|w| w == LOWER_HALF_BLOCK.as_bytes()));
+    }
+
+    #[test]
+    fn backend_create_data_and_hide_are_usable() {
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 255])))
+            .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+
+        let data = <Block as Backend>::create_data(
+            &png,
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap();
+        assert!(data.image.width() > 0);
+        assert!(data.image.height() > 0);
+
+        let mut backend = Block;
+        let mut output = Vec::new();
+        backend.hide(&mut output, Rect::new(0, 0, 2, 1), Some(Color::Black)).unwrap();
+        assert!(!output.is_empty());
     }
 }

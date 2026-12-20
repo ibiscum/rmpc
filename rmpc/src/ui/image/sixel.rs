@@ -46,7 +46,7 @@ impl Backend for Sixel {
     ) -> Result<()> {
         let tmux = tmux::is_inside_tmux();
         let limit = *tmux::INPUT_BUFFER_LIMIT;
-        if tmux && data.content.len() > limit {
+        if tmux_input_limit_exceeded(tmux, data.content.len(), limit) {
             bail!(
                 "Image is {} bytes which is larger than your tmux's 'input-buffer-size'. Increase it and restart rmpc to display this image.",
                 data.content.len()
@@ -56,21 +56,7 @@ impl Backend for Sixel {
         log::debug!(bytes = data.content.len(); "transmitting data");
 
         // Adjust for tmux pane position if inside tmux
-        let (x, y) = if tmux::is_inside_tmux() && !TERMINAL.sixel() {
-            match tmux::pane_position() {
-                Ok(pane_position) => {
-                    (data.area.x + 1 + pane_position.0, data.area.y + 1 + pane_position.1)
-                }
-                Err(err) => {
-                    log::error!(
-                        "Failed to get tmux pane position, falling back to unadjusted position, err: {err}"
-                    );
-                    (data.area.x + 1, data.area.y + 1)
-                }
-            }
-        } else {
-            (data.area.x + 1, data.area.y + 1)
-        };
+        let (x, y) = adjusted_position(data.area, tmux, TERMINAL.sixel(), tmux::pane_position());
 
         for b in format!("\x1b7\x1b[{y};{x}H").as_bytes().iter().rev() {
             data.content.push_front(*b);
@@ -154,11 +140,7 @@ fn put_color<W: Write>(
     color: usize,
     repeat: u16,
 ) -> Result<(), std::io::Error> {
-    if repeat == 0 {
-        write!(buf, "#{}{}", color, byte as char)
-    } else {
-        write!(buf, "#{}!{repeat}{}", color, byte as char)
-    }
+    write!(buf, "#{}!{repeat}{}", color, byte as char)
 }
 
 struct U16Triples {
@@ -191,5 +173,116 @@ impl Iterator for U16Triples {
         self.current += 1;
 
         Some([a * 100 / 255, b * 100 / 255, c * 100 / 255])
+    }
+}
+
+#[inline]
+fn tmux_input_limit_exceeded(is_tmux: bool, data_len: usize, limit: usize) -> bool {
+    is_tmux && data_len > limit
+}
+
+#[inline]
+fn adjusted_position(
+    area: Rect,
+    is_tmux: bool,
+    terminal_sixel_passthrough: bool,
+    pane_position: std::result::Result<(u16, u16), anyhow::Error>,
+) -> (u16, u16) {
+    let base = (area.x + 1, area.y + 1);
+    if !is_tmux || terminal_sixel_passthrough {
+        return base;
+    }
+
+    match pane_position {
+        Ok((px, py)) => (base.0 + px, base.1 + py),
+        Err(err) => {
+            log::error!(
+                "Failed to get tmux pane position, falling back to unadjusted position, err: {err}"
+            );
+            base
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use ratatui::layout::Rect;
+
+    use super::{
+        IntoU16Triples, Sixel, adjusted_position, put_color, tmux_input_limit_exceeded,
+    };
+    use crate::{
+        config::{
+            Size,
+            album_art::{HorizontalAlign, VerticalAlign},
+        },
+        ui::image::Backend,
+    };
+
+    #[test]
+    fn put_color_encodes_repeat_sequence() {
+        let mut buf = Vec::new();
+        put_color(&mut buf, b'?', 7, 3).unwrap();
+        assert_eq!(String::from_utf8(buf).unwrap(), "#7!3?");
+    }
+
+    #[test]
+    fn u16_triples_maps_rgb_to_percentages_and_stops_on_short_tail() {
+        let triples = vec![255, 0, 127, 10].u16_triples().collect::<Vec<_>>();
+        assert_eq!(triples, vec![[100, 0, 49]]);
+    }
+
+    #[test]
+    fn tmux_input_limit_check_behaves_as_expected() {
+        assert!(tmux_input_limit_exceeded(true, 101, 100));
+        assert!(!tmux_input_limit_exceeded(true, 100, 100));
+        assert!(!tmux_input_limit_exceeded(false, 101, 100));
+    }
+
+    #[test]
+    fn adjusted_position_handles_tmux_and_fallback() {
+        let area = Rect::new(2, 3, 1, 1);
+        assert_eq!(adjusted_position(area, false, false, Ok((10, 20))), (3, 4));
+        assert_eq!(adjusted_position(area, true, true, Ok((10, 20))), (3, 4));
+        assert_eq!(adjusted_position(area, true, false, Ok((10, 20))), (13, 24));
+        assert_eq!(
+            adjusted_position(area, true, false, Err(anyhow::anyhow!("no pane"))),
+            (3, 4)
+        );
+    }
+
+    #[test]
+    fn create_data_encodes_sixel_and_rejects_invalid_bytes() {
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 255])))
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+
+        let data = <Sixel as Backend>::create_data(
+            &png,
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap();
+        let mut content = data.content.clone();
+        let s = String::from_utf8_lossy(content.make_contiguous());
+        assert!(s.contains("\x1bP0;1;7q"));
+        assert!(s.contains("\x1b\\"));
+
+        let err = <Sixel as Backend>::create_data(
+            b"not-an-image",
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Failed to resize image"));
     }
 }

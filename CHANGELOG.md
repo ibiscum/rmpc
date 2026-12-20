@@ -22,6 +22,23 @@ All notable changes to this project will be documented in this file.
 - `DirState::select` now keeps selection as `None` when content length is explicitly zero.
 - Lua HTTP error logging in `rmpcd` now records structured transport/status metadata without logging
   raw reqwest error text, preventing accidental query-string leakage in logs.
+- Block image backend truecolor detection is now case-insensitive for `COLORTERM` values, and
+  added regression coverage for env-based truecolor checks, tiny-cell rendering, and backend
+  create/hide paths.
+- Album art facade no longer leaves queued image requests stuck when `ImageMethod::None` is used.
+- iTerm2 image backend now has regression coverage for display escape-sequence framing, tmux
+  position fallback, invalid-image error propagation, and hide passthrough behavior.
+- Kitty image backend now guards against placeholder-grid overflows instead of panicking, and has
+  regression coverage for chunk framing, placeholder bounds errors, static-image creation paths,
+  and hide sequence emission.
+- Image `clear_area` now flushes after restore/reset commands so color and cursor restoration are
+  emitted in the same call, with regression coverage for emitted control sequences and zero-sized
+  areas.
+- Sixel image backend now uses shared helpers for tmux limit/position handling, removes dead
+  zero-repeat encoding branch, and has regression coverage for sixel data framing, repeat encoding,
+  position fallback, and invalid-image errors.
+- Ueberzug image backend now persists refreshed daemon PIDs after spawn/restart, and has regression
+  coverage for socket-path and JSON payload formatting contracts.
 
 ## [0.12.0] - 2026-12-06
 

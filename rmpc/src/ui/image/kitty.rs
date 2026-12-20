@@ -1,6 +1,6 @@
 use std::{io::Write, time::Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine;
 use crossterm::{
     execute,
@@ -137,6 +137,14 @@ fn create_unicode_placeholder_grid(
     bg_color: Option<crossterm::style::Color>,
     area: Rect,
 ) -> Result<()> {
+    if area.width as usize > GRID.len() || area.height as usize > GRID.len() {
+        bail!(
+            "Image area {area:?} exceeds kitty placeholder grid bounds {}x{}",
+            GRID.len(),
+            GRID.len()
+        );
+    }
+
     let colors = Colors { background: bg_color, foreground: None };
     let mut buf = Vec::with_capacity(area.width as usize * area.height as usize * 2);
     execute!(buf, SetColors(colors))?;
@@ -167,10 +175,8 @@ fn transfer_animation_data(w: &mut impl Write, data: AnimationData) -> Result<()
         return Ok(());
     }
 
-    let mut first_frame_iter = frames[0].content.chars().peekable();
-    let chunk: String = first_frame_iter.by_ref().take(4096).collect();
-
-    let m = i32::from(first_frame_iter.peek().is_some());
+    let mut first_frame_chunks = chunked_base64_segments(&frames[0].content).into_iter();
+    let (m, chunk) = first_frame_chunks.next().unwrap_or((0, String::new()));
     let delay = frames[0].delay;
 
     // Create image and transfer first frame
@@ -183,17 +189,15 @@ fn transfer_animation_data(w: &mut impl Write, data: AnimationData) -> Result<()
     )?;
 
     // Transfer the rest of the first frame if any
-    while first_frame_iter.peek().is_some() {
-        let chunk: String = first_frame_iter.by_ref().take(4096).collect();
-        let m = i32::from(first_frame_iter.peek().is_some());
+    for (m, chunk) in first_frame_chunks {
         tmux_write!(w, "\x1b_Gi=1,m={m};{chunk}\x1b\\")?;
     }
 
     // Transfer rest of the frames, skip first because it was already
     // transferred
     for AnimationFrame { delay, content, .. } in frames.iter().skip(1) {
-        let mut frame_iter = content.chars().peekable();
-        let chunk: String = frame_iter.by_ref().take(4096).collect();
+        let mut frame_chunks = chunked_base64_segments(content).into_iter();
+        let (m, chunk) = frame_chunks.next().unwrap_or((0, String::new()));
 
         tmux_write!(
             w,
@@ -201,9 +205,7 @@ fn transfer_animation_data(w: &mut impl Write, data: AnimationData) -> Result<()
             compression = if is_compressed { ",o=z" } else { "" }
         )?;
 
-        while frame_iter.peek().is_some() {
-            let chunk: String = frame_iter.by_ref().take(4096).collect();
-            let m = i32::from(frame_iter.peek().is_some());
+        for (m, chunk) in frame_chunks {
             tmux_write!(w, "\x1b_Ga=f,i=1,m={m};{chunk}\x1b\\")?;
         }
     }
@@ -223,23 +225,35 @@ fn transfer_image_data(
 ) -> Result<()> {
     let start_time = Instant::now();
     log::debug!(bytes = content.len(), img_width, img_height; "Transferring compressed image data");
-    let mut iter = content.chars().peekable();
-
-    let first: String = iter.by_ref().take(4096).collect();
-    let m = i32::from(iter.peek().is_some());
+    let mut chunks = chunked_base64_segments(content).into_iter();
+    let (m, first) = chunks.next().unwrap_or((0, String::new()));
     tmux_write!(
         w,
         "\x1b_Gi=1,f=32,U=1,t=d,a=T,m={m},q=2,o=z,s={img_width},v={img_height};{first}\x1b\\"
     )?;
 
-    while iter.peek().is_some() {
-        let chunk: String = iter.by_ref().take(4096).collect();
-        let m = i32::from(iter.peek().is_some());
+    for (m, chunk) in chunks {
         tmux_write!(w, "\x1b_Gm={m};{chunk}\x1b\\")?;
     }
     log::debug!(duration:? = start_time.elapsed(); "Transfer finished");
 
     Ok(())
+}
+
+fn chunked_base64_segments(content: &str) -> Vec<(i32, String)> {
+    if content.is_empty() {
+        return vec![(0, String::new())];
+    }
+
+    let mut iter = content.chars().peekable();
+    let mut chunks = Vec::new();
+    while iter.peek().is_some() {
+        let chunk: String = iter.by_ref().take(4096).collect();
+        let m = i32::from(iter.peek().is_some());
+        chunks.push((m, chunk));
+    }
+
+    chunks
 }
 
 #[derive(Debug)]
@@ -574,3 +588,115 @@ const GRID: &[&str] = &[
     "\u{1D243}",
     "\u{1D244}",
 ];
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use ratatui::layout::Rect;
+
+    use super::{
+        AnimationData, AnimationFrame, Data, GRID, Kitty, chunked_base64_segments,
+        create_unicode_placeholder_grid, transfer_animation_data, transfer_image_data,
+    };
+    use crate::{
+        config::{
+            Size,
+            album_art::{HorizontalAlign, VerticalAlign},
+        },
+        ui::image::Backend,
+    };
+
+    #[test]
+    fn chunked_base64_segments_marks_intermediate_and_final_chunks() {
+        let chunks = chunked_base64_segments(&"a".repeat(5000));
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].0, 1);
+        assert_eq!(chunks[0].1.len(), 4096);
+        assert_eq!(chunks[1].0, 0);
+        assert_eq!(chunks[1].1.len(), 904);
+    }
+
+    #[test]
+    fn chunked_base64_segments_handles_empty_input() {
+        let chunks = chunked_base64_segments("");
+        assert_eq!(chunks, vec![(0, String::new())]);
+    }
+
+    #[test]
+    fn create_unicode_placeholder_grid_errors_when_area_exceeds_grid() {
+        let mut out = Vec::new();
+        let err =
+            create_unicode_placeholder_grid(&mut out, None, Rect::new(0, 0, GRID.len() as u16 + 1, 1))
+                .unwrap_err();
+        assert!(err.to_string().contains("exceeds kitty placeholder grid bounds"));
+    }
+
+    #[test]
+    fn transfer_image_data_sets_chunk_flags() {
+        let mut out = Vec::new();
+        transfer_image_data(&mut out, &"a".repeat(5000), 10, 10).unwrap();
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("a=T,m=1"));
+        assert!(s.contains("_Gm=0;"));
+    }
+
+    #[test]
+    fn transfer_animation_data_sets_chunk_flags_and_runs_animation() {
+        let mut out = Vec::new();
+        let data = AnimationData {
+            frames: vec![
+                AnimationFrame { content: "a".repeat(5000), delay: 50 },
+                AnimationFrame { content: "b".repeat(10), delay: 60 },
+            ],
+            is_compressed: false,
+            img_width: 8,
+            img_height: 8,
+            aligned_area: Rect::new(0, 0, 2, 2),
+        };
+        transfer_animation_data(&mut out, data).unwrap();
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("a=T,t=d,m=1"));
+        assert!(s.contains("a=f,t=d,m=0"));
+        assert!(s.contains("a=a,i=1,s=3"));
+    }
+
+    #[test]
+    fn create_data_static_image_and_invalid_input_paths() {
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 255])))
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+
+        let ok = <Kitty as Backend>::create_data(
+            &png,
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap();
+        assert!(matches!(ok, Data::ImageData(_)));
+
+        let err = <Kitty as Backend>::create_data(
+            b"not-an-image",
+            Rect::new(0, 0, 2, 2),
+            Size { width: 2, height: 2 },
+            HorizontalAlign::Center,
+            VerticalAlign::Center,
+        )
+        .unwrap_err();
+        assert!(!err.to_string().is_empty());
+    }
+
+    #[test]
+    fn hide_writes_delete_sequence() {
+        let mut kitty = Kitty;
+        let mut out = Vec::new();
+        kitty.hide(&mut out, Rect::new(0, 0, 1, 1), None).unwrap();
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("a=d,d=A,q=2"));
+    }
+}
