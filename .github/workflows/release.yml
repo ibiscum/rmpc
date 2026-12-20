@@ -1,9 +1,10 @@
 name: Release
 
 on: 
-  push:
-    tags:
-    - 'v*.*.*'
+  # Disabled on push for this fork so local tag pushes cannot trigger upstream release automation.
+  # push:
+  #   tags:
+  #   - 'v*.*.*'
   workflow_dispatch:
 
 jobs:

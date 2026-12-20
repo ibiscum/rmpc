@@ -74,6 +74,14 @@ All notable changes to this project will be documented in this file.
   `run_external_blocking` argument-placeholder validation paths
 - CLI command handlers in `core/command.rs` now return typed `Result` errors instead of calling
   `std::process::exit` directly, while main preserves the same command-specific exit codes
+- Disabled automatic docs dispatch-on-push workflow trigger in this fork, keeping manual
+  dispatch only to avoid unintentionally triggering upstream docs-site automation
+- Disabled automatic release workflow tag-push trigger in this fork, keeping manual dispatch only
+  so local tags cannot trigger upstream release automation
+- Disabled automatic CI pull-request trigger in this fork, keeping manual dispatch only so local
+  PR activity cannot trigger upstream CI automation
+- Updated friendly-fork runbook with actual remotes (`origin` = `ibiscum/rmpc`,
+  `upstream` = `mierak/rmpc`) and `master`-based release examples for this repository
 - Clippy `needless_range_loop` warnings in LRC parser stress tests by iterating over slices instead
   of indexing with range loops
 - Queue `SortByColumn` action description now reports a one-based column number to match config input

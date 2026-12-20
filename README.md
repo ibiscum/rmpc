@@ -1,3 +1,6 @@
+> This repository is maintained as a friendly fork.
+> You can find the upstream codebase at https://github.com/mierak/rmpc
+
 # Rusty Music Player Client
 
 Rmpc is a beautiful, modern and configurable terminal based Music Player Daemon client. It is
