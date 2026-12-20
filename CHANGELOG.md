@@ -82,6 +82,10 @@ All notable changes to this project will be documented in this file.
   PR activity cannot trigger upstream CI automation
 - Updated friendly-fork runbook with actual remotes (`origin` = `ibiscum/rmpc`,
   `upstream` = `mierak/rmpc`) and `master`-based release examples for this repository
+- Added a short upstream-sync sequence to the friendly-fork runbook for fetching from `upstream`
+  and merging into `develop`
+- Key parser now avoids unavailable `winnow` permutation combinators and oversized `alt` tuples,
+  restoring workspace test compilation for `config/keys/key.rs`
 - Clippy `needless_range_loop` warnings in LRC parser stress tests by iterating over slices instead
   of indexing with range loops
 - Queue `SortByColumn` action description now reports a one-based column number to match config input

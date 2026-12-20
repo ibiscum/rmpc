@@ -312,23 +312,22 @@ fn parse_char_key(input: &mut &str) -> Result<(KeyModifiers, KeyCode)> {
 fn parse_special_key(input: &mut &str) -> winnow::error::Result<(KeyModifiers, KeyCode)> {
     let mut parser = alt((
         alt((
-            "BS",
-            "Backspace",
-            "CR",
-            "Enter",
-            "Left",
-            "Right",
-            "Up",
-            "Down",
-            "Home",
-            "End",
-            "PageUp",
-            "PageDown",
-            "Tab",
-        )),
-        alt((
-            "Del", "Insert", "Esc", "Space", "F10", "F11", "F12", "F1", "F2", "F3", "F4", "F5",
-            "F6", "F7", "F8", "F9",
+            alt((
+                "BS",
+                "Backspace",
+                "CR",
+                "Enter",
+                "Left",
+                "Right",
+                "Up",
+                "Down",
+                "Home",
+                "End",
+            )),
+            alt((
+                "PageUp", "PageDown", "Tab", "Del", "Insert", "Esc", "Space", "F10", "F11",
+                "F12",
+            )),
         )),
     ));
 

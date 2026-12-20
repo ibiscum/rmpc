@@ -56,6 +56,13 @@ git remote -v
 git fetch --dry-run upstream
 ```
 
+### Quick sync: fetch upstream and merge into `develop`
+```bash
+git checkout develop
+git fetch upstream
+git merge --no-ff upstream/master
+```
+
 ---
 
 ## 3) Optional extra guard: pre-push hook
