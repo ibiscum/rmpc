@@ -26,7 +26,7 @@ test-case = "3.3.1"
 
 # build
 clap_complete = "4.5.65"
-clap_mangen = "0.2.31"
+clap_mangen = "0.3.4"
 vergen-gitcl = { version = "9.1.0", features = ["build"] }
 
 ansi_colours = "1"
