@@ -395,8 +395,8 @@ mod tests {
         assert_eq!(code, Some(403));
         assert_eq!(body.as_deref(), Some(r#"{"error":9}"#));
         let error = error.expect("4xx should still set error");
-        assert!(error.contains("403"), "error should describe the status: {error}");
-        assert!(!error.contains("secret"), "error leaks the query string: {error}");
+        assert!(error.contains("403"), "error should describe the status");
+        assert!(!error.contains("secret"), "error leaks the query string");
     }
 
     #[tokio::test]
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(code, Some(500));
         assert_eq!(body, None);
         let error = error.expect("5xx should set error");
-        assert!(error.contains("500"), "status error was overwritten: {error}");
+        assert!(error.contains("500"), "status error was overwritten");
     }
 
     #[tokio::test]
@@ -420,7 +420,7 @@ mod tests {
 
         assert_eq!(code, None);
         let error = error.expect("connection failure should set error");
-        assert!(!error.contains("secret"), "error leaks the query string: {error}");
+        assert!(!error.contains("secret"), "error leaks the query string");
     }
 
     #[tokio::test]
