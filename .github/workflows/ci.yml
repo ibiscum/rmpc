@@ -52,7 +52,7 @@ jobs:
           components: rust-src
 
       - name: Build
-        run: cargo build --verbose --target ${{ matrix.target }} --profile ${{ matrix.profile }}
+        run: cargo build --workspace --all-targets --verbose --target ${{ matrix.target }} --profile ${{ matrix.profile }}
 
       - name: Run tests
         run: cargo test --verbose --workspace --all-targets --target ${{ matrix.target }} --profile ${{ matrix.profile }}
