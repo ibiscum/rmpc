@@ -140,16 +140,22 @@ mod tests {
 
     #[test]
     fn next_ignores_line_handled_no_as_success() {
-        let mut parser = RecordingParser::default();
-        parser.outcome = Some(Ok(LineHandled::No { value: "ignored".to_string() }));
+        let mut parser = RecordingParser {
+            outcome: Some(Ok(LineHandled::No {
+                value: "ignored".to_string(),
+            })),
+            ..Default::default()
+        };
 
         assert!(parser.next("Artist: Bjork".to_string()).is_ok());
     }
 
     #[test]
     fn next_propagates_next_internal_errors() {
-        let mut parser = RecordingParser::default();
-        parser.outcome = Some(Err(MpdError::Generic("boom".to_string())));
+        let mut parser = RecordingParser {
+            outcome: Some(Err(MpdError::Generic("boom".to_string()))),
+            ..Default::default()
+        };
 
         assert_eq!(
             parser.next("Artist: Bjork".to_string()),

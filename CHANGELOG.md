@@ -48,6 +48,9 @@ All notable changes to this project will be documented in this file.
   `RangeInclusive`→exclusive conversion and rejects invalid `range(start, end)` inputs where
   `end <= start`; added focused regression coverage for formatting, range conversions, overflow, and
   invalid-range panics.
+- `rmpc` config conversion call sites now pass borrowed address strings to
+  `rmpc_mpd::address::resolve`, keeping cross-crate signatures consistent and fixing all-features
+  test-build type errors in config parsing paths.
 - `Dir::remove_all_marked` now removes marked entries in descending-index order so adjacent marked
   rows are no longer skipped during deletion.
 - `DirOrSong` directory formatting now renders empty names as `Untitled`, aligning list rendering,

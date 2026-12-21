@@ -237,7 +237,8 @@ async fn run(instance: Option<String>) -> Result<()> {
 
     let address = lua_config.get::<String>("address")?;
     let password = lua_config.get::<Option<String>>("password")?;
-    let (address, password) = rmpc_mpd::address::resolve(None, None, address, password);
+    let (address, password) =
+        rmpc_mpd::address::resolve(None, None, &address, password);
     let subscribed_channels =
         lua_config.get::<Option<Vec<String>>>("subscribed_channels")?.unwrap_or_default();
     let enable_keepalive = lua_config.get::<Option<bool>>("enable_keepalive")?.unwrap_or(true);

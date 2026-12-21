@@ -92,7 +92,7 @@ impl CliConfigFile {
         password_cli: Option<String>,
     ) -> CliConfig {
         let (address, password) =
-            rmpc_mpd::address::resolve(address_cli, password_cli, self.address, self.password);
+            rmpc_mpd::address::resolve(address_cli, password_cli, &self.address, self.password);
 
         CliConfig {
             cache_dir: self
