@@ -8,6 +8,8 @@ use super::defaults;
 
 #[derive(Debug, Default, Clone)]
 pub struct Cava {
+    /// Runtime configuration for the external `cava` process.
+    /// The `cava` binary must be installed on the host OS for the VU meter pane to work.
     pub framerate: u16,
     pub autosens: bool,
     pub sensitivity: u16,

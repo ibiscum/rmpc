@@ -153,14 +153,14 @@ impl<T: SocketClient> ProtoClient for T {
         let mut buf = Vec::new();
         // trim the 0 offset from the initial command because we substitute
         // an actual value here
-        let _ = match self.read_bin_inner(&mut buf) {
-            Ok(Some(v)) => Ok(Some(v)),
+        match self.read_bin_inner(&mut buf) {
+            Ok(Some(_)) => {}
             Ok(None) => return Ok(None),
             Err(e) => {
                 self.reinit_buffer_if_needed(&e)?;
-                Err(e)
+                return Err(e);
             }
-        };
+        }
 
         loop {
             let command = command.trim_end_matches(" 0");
@@ -256,7 +256,11 @@ impl<T: SocketClient> ProtoClient for T {
             ));
         }
 
-        if line.starts_with("OK") || line.starts_with("list_OK") {
+        let is_token = |prefix: &str| {
+            line.strip_prefix(prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        };
+        if is_token("OK") || is_token("list_OK") {
             log::trace!(line = line.as_str().trim(); "Read MPD line OK");
             return Ok(MpdLine::Ok);
         }
@@ -264,7 +268,9 @@ impl<T: SocketClient> ProtoClient for T {
             log::debug!("Read MPD line with error: '{}'", line.as_str().trim());
             return Err(MpdError::Mpd(MpdFailureResponse::from_str(&line)?));
         }
-        line.pop(); // pop the new line
+        if line.ends_with('\n') {
+            line.pop();
+        }
         log::trace!(line = line.as_str().trim(); "Read MPD line");
         Ok(MpdLine::Value(line))
     }
@@ -356,6 +362,22 @@ mod tests {
             let result = TestMpdClient::read_line(client.read());
 
             assert_eq!(Ok(MpdLine::Ok), result);
+        }
+
+        #[rstest]
+        fn does_not_treat_ok_prefix_as_ok_token(mut client: TestMpdClient) {
+            client.set_read_content(Box::new(Cursor::new(b"OKAY\n")));
+            let result = TestMpdClient::read_line(client.read());
+
+            assert_eq!(Ok(MpdLine::Value("OKAY".to_string())), result);
+        }
+
+        #[rstest]
+        fn keeps_line_without_trailing_newline(mut client: TestMpdClient) {
+            client.set_read_content(Box::new(Cursor::new(b"value-without-newline")));
+            let result = TestMpdClient::read_line(client.read());
+
+            assert_eq!(Ok(MpdLine::Value("value-without-newline".to_string())), result);
         }
 
         #[rstest]
@@ -555,6 +577,21 @@ mod tests {
         }
 
         #[test]
+        fn read_bin_returns_initial_error_instead_of_swallowing_it() {
+            let buf: &[u8] = b"ACK [55@2] {some_cmd} error message boi\n";
+            let err = MpdFailureResponse {
+                code: ErrorCode::PlayerSync,
+                command_list_index: 2,
+                command: "some_cmd".to_string(),
+                message: "error message boi".to_string(),
+            };
+
+            let result = TestClient::new(buf).read_bin("readpicture \"x\" 0");
+
+            assert_eq!(result, Err(MpdError::Mpd(err)));
+        }
+
+        #[test]
         fn returns_none_when_unknown_receiving_unexpected_ok() {
             let buf: &[u8] = b"OK\n";
 
@@ -583,6 +620,32 @@ mod tests {
                     mime_type: Some("image/png".to_owned())
                 }))
             );
+        }
+    }
+
+    mod reinit_policy {
+        use super::*;
+        use crate::errors::{ErrorCode, MpdFailureResponse};
+        use crate::proto_client::ProtoClient;
+
+        #[test]
+        fn should_not_reinit_for_noexist_or_timeout() {
+            let no_exist = MpdError::Mpd(MpdFailureResponse {
+                code: ErrorCode::NoExist,
+                command_list_index: 0,
+                command: "x".to_string(),
+                message: "missing".to_string(),
+            });
+            let timeout = MpdError::TimedOut("timed out".to_string());
+
+            assert!(!TestClient::should_reinit_buffer(&no_exist));
+            assert!(!TestClient::should_reinit_buffer(&timeout));
+        }
+
+        #[test]
+        fn should_reinit_for_other_errors() {
+            assert!(TestClient::should_reinit_buffer(&MpdError::Generic("boom".to_string())));
+            assert!(TestClient::should_reinit_buffer(&MpdError::Parse("bad".to_string())));
         }
     }
 }

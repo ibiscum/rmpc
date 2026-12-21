@@ -5,7 +5,7 @@ use anyhow::Result;
 #[derive(Debug, PartialEq)]
 pub enum MpdError {
     Parse(String),
-    UnknownCode(u8),
+    UnknownCode(u16),
     Generic(String),
     ClientClosed,
     Mpd(MpdFailureResponse),
@@ -109,7 +109,7 @@ impl std::str::FromStr for ErrorCode {
     type Err = MpdError;
 
     fn from_str(s: &str) -> Result<ErrorCode, MpdError> {
-        if let Ok(s) = s.parse() {
+        if let Ok(s) = s.parse::<u16>() {
             match s {
                 1 => Ok(Self::NotList),
                 2 => Ok(Self::Argument),
@@ -232,5 +232,111 @@ impl std::str::FromStr for MpdFailureResponse {
         } else {
             Err(ParseError::NoAck.into())
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::{io::ErrorKind, str::FromStr};
+
+    use super::{ErrorCode, MpdError, MpdFailureResponse};
+
+    #[test]
+    fn error_code_from_str_parses_known_code() {
+        assert_eq!(ErrorCode::from_str("55").unwrap(), ErrorCode::PlayerSync);
+    }
+
+    #[test]
+    fn error_code_from_str_returns_unknown_for_unmapped_value_in_u8_range() {
+        assert_eq!(ErrorCode::from_str("57"), Err(MpdError::UnknownCode(57)));
+    }
+
+    #[test]
+    fn error_code_from_str_returns_unknown_for_unmapped_value_outside_u8_range() {
+        assert_eq!(ErrorCode::from_str("300"), Err(MpdError::UnknownCode(300)));
+    }
+
+    #[test]
+    fn error_code_from_str_returns_parse_for_non_numeric() {
+        assert_eq!(ErrorCode::from_str("x55"), Err(MpdError::Parse("x55".to_string())));
+    }
+
+    #[test]
+    fn mpd_failure_response_from_str_parses_valid_ack() {
+        let parsed = MpdFailureResponse::from_str("ACK [55@2] {status} broken").unwrap();
+        assert_eq!(parsed.code, ErrorCode::PlayerSync);
+        assert_eq!(parsed.command_list_index, 2);
+        assert_eq!(parsed.command, "status");
+        assert_eq!(parsed.message, "broken");
+    }
+
+    #[test]
+    fn mpd_failure_response_from_str_rejects_missing_ack_prefix() {
+        assert_eq!(
+            MpdFailureResponse::from_str("[55@2] {status} broken"),
+            Err(MpdError::Parse("Invalid error format. No Ack.".to_string()))
+        );
+    }
+
+    #[test]
+    fn mpd_failure_response_from_str_rejects_missing_error_code_separator() {
+        assert_eq!(
+            MpdFailureResponse::from_str("ACK [55] {status} broken"),
+            Err(MpdError::Parse("Invalid error format. No error code.".to_string()))
+        );
+    }
+
+    #[test]
+    fn mpd_failure_response_from_str_rejects_missing_command_index_separator() {
+        assert_eq!(
+            MpdFailureResponse::from_str("ACK [55@2 {status} broken"),
+            Err(MpdError::Parse("Invalid error format. No command index.".to_string()))
+        );
+    }
+
+    #[test]
+    fn mpd_failure_response_from_str_rejects_invalid_command_index() {
+        assert_eq!(
+            MpdFailureResponse::from_str("ACK [55@x] {status} broken"),
+            Err(MpdError::Parse("Invalid error format. Invalid command index.".to_string()))
+        );
+    }
+
+    #[test]
+    fn mpd_failure_response_from_str_rejects_missing_current_command() {
+        assert_eq!(
+            MpdFailureResponse::from_str("ACK [55@2] status broken"),
+            Err(MpdError::Parse("Invalid error format. No current command.".to_string()))
+        );
+    }
+
+    #[test]
+    fn detail_or_display_prefers_mpd_message() {
+        let err = MpdError::Mpd(MpdFailureResponse {
+            code: ErrorCode::PlayerSync,
+            command_list_index: 3,
+            command: "status".to_string(),
+            message: "sync issue".to_string(),
+        });
+        assert_eq!(err.detail_or_display(), "sync issue");
+    }
+
+    #[test]
+    fn detail_or_display_falls_back_to_display_for_non_mpd_error() {
+        let err = MpdError::Generic("boom".to_string());
+        assert_eq!(err.detail_or_display(), "GenericError: 'boom'");
+    }
+
+    #[test]
+    fn io_error_would_block_maps_to_timed_out() {
+        let err = std::io::Error::new(ErrorKind::WouldBlock, "blocked");
+        assert_eq!(MpdError::from(err), MpdError::TimedOut("blocked".to_string()));
+    }
+
+    #[test]
+    fn io_error_other_maps_to_generic() {
+        let err = std::io::Error::new(ErrorKind::PermissionDenied, "denied");
+        assert_eq!(MpdError::from(err), MpdError::Generic("denied".to_string()));
     }
 }

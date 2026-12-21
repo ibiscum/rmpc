@@ -36,9 +36,12 @@ impl std::str::FromStr for QueuePosition {
 }
 
 fn parse_subsequent(v: &str) -> anyhow::Result<usize> {
-    Ok(v.get(1..)
-        .ok_or(anyhow::anyhow!("Invalid position string: '{v}'. Please add a number."))?
-        .parse()?)
+    let rest = &v[1..];
+    if rest.is_empty() {
+        return Err(anyhow::anyhow!("Invalid position string: '{v}'. Please add a number."));
+    }
+
+    Ok(rest.parse()?)
 }
 
 #[cfg(test)]
@@ -53,5 +56,33 @@ mod tests {
         assert_eq!("-15".parse::<QueuePosition>().unwrap(), QueuePosition::RelativeSub(15));
         assert_eq!("0".parse::<QueuePosition>().unwrap(), QueuePosition::Absolute(0));
         assert_eq!("15".parse::<QueuePosition>().unwrap(), QueuePosition::Absolute(15));
+    }
+
+    #[test]
+    fn test_queue_position_to_mpd_str() {
+        assert_eq!(QueuePosition::RelativeAdd(3).as_mpd_str(), "+3");
+        assert_eq!(QueuePosition::RelativeSub(7).as_mpd_str(), "-7");
+        assert_eq!(QueuePosition::Absolute(12).as_mpd_str(), "12");
+    }
+
+    #[test]
+    fn test_queue_position_fromstr_rejects_empty() {
+        let err = "".parse::<QueuePosition>().unwrap_err().to_string();
+        assert_eq!(err, "Invalid (empty) position string: ''");
+    }
+
+    #[test]
+    fn test_queue_position_fromstr_rejects_sign_without_number() {
+        let plus_err = "+".parse::<QueuePosition>().unwrap_err().to_string();
+        assert_eq!(plus_err, "Invalid position string: '+'. Please add a number.");
+
+        let minus_err = "-".parse::<QueuePosition>().unwrap_err().to_string();
+        assert_eq!(minus_err, "Invalid position string: '-'. Please add a number.");
+    }
+
+    #[test]
+    fn test_queue_position_fromstr_rejects_invalid_numbers() {
+        assert!("+x".parse::<QueuePosition>().is_err());
+        assert!("abc".parse::<QueuePosition>().is_err());
     }
 }

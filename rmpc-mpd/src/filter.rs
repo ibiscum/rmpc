@@ -67,7 +67,7 @@ impl<'value> Filter<'value> {
     }
 
     /// The `tag` and `value` parameters are ignored when the kind is set to
-    /// `Custom`.
+    /// `CustomQuery`.
     pub fn new_with_kind<T: Into<Tag>, V: Into<Cow<'value, str>>>(
         tag: T,
         value: V,
@@ -77,7 +77,7 @@ impl<'value> Filter<'value> {
     }
 
     /// The `tag` and `value` parameters are ignored when the kind is set to
-    /// `Custom`.
+    /// `CustomQuery`.
     pub fn with_type(mut self, t: FilterKind) -> Self {
         self.kind = t;
         self
@@ -168,11 +168,65 @@ mod filter_tests {
     }
 
     #[test]
+    fn not_exact() {
+        let input: &[Filter<'_>] =
+            &[Filter::new_with_kind(Tag::Album, "the greatest", FilterKind::NotExact)];
+
+        assert_eq!(input.to_query_str(), "(Album != 'the greatest')");
+    }
+
+    #[test]
     fn regex() {
         let input: &[Filter<'_>] =
             &[Filter::new_with_kind(Tag::Album, r"the greatest.*\s+[A-Za-z]+$", FilterKind::Regex)];
 
         assert_eq!(input.to_query_str(), r"(Album =~ 'the greatest.*\\\\s+[A-Za-z]+$')");
+    }
+
+    #[test]
+    fn not_regex() {
+        let input: &[Filter<'_>] =
+            &[Filter::new_with_kind(Tag::Album, "the greatest.*", FilterKind::NotRegex)];
+
+        assert_eq!(input.to_query_str(), "(Album !~ 'the greatest.*')");
+    }
+
+    #[test]
+    fn custom_query_ignores_tag_and_value() {
+        let input: &[Filter<'_>] = &[Filter::new_with_kind(
+            Tag::Artist,
+            "ignored",
+            FilterKind::CustomQuery("Album == 'x'".to_string()),
+        )];
+
+        assert_eq!(input.to_query_str(), "(Album == \\\\'x\\\\')");
+    }
+
+    #[test]
+    fn with_type_overrides_kind() {
+        let input: &[Filter<'_>] =
+            &[Filter::new(Tag::Artist, "mrs singer").with_type(FilterKind::Contains)];
+
+        assert_eq!(input.to_query_str(), "(Artist contains 'mrs singer')");
+    }
+
+    #[test]
+    fn value_escaping_special_characters() {
+        let input: &[Filter<'_>] = &[Filter::new(
+            Tag::Title,
+            r#"rock\(n\)roll "quote" and 'apostrophe'"#,
+        )];
+
+        assert_eq!(
+            input.to_query_str(),
+            r#"(Title == 'rock\\\\\(n\\\\\)roll \"quote\" and \\'apostrophe\\'')"#
+        );
+    }
+
+    #[test]
+    fn empty_filter_slice_returns_empty_query() {
+        let input: &[Filter<'_>] = &[];
+        assert_eq!(input.to_query_str(), "");
     }
 
     #[test]

@@ -31,7 +31,11 @@ pub enum IdleEvent {
 }
 
 impl FromMpd for Vec<IdleEvent> {
-    fn next_internal(&mut self, _key: &str, value: String) -> Result<LineHandled, MpdError> {
+    fn next_internal(&mut self, key: &str, value: String) -> Result<LineHandled, MpdError> {
+        if key != "changed" {
+            return Ok(LineHandled::No { value });
+        }
+
         match value.as_str() {
             "mixer" => self.push(IdleEvent::Mixer),
             "player" => self.push(IdleEvent::Player),
@@ -50,5 +54,68 @@ impl FromMpd for Vec<IdleEvent> {
             _ => return Ok(LineHandled::No { value }),
         }
         Ok(LineHandled::Yes)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::IdleEvent;
+    use crate::from_mpd::{FromMpd, LineHandled};
+
+    #[test]
+    fn changed_lines_map_to_all_known_idle_events() {
+        let cases = [
+            ("mixer", IdleEvent::Mixer),
+            ("player", IdleEvent::Player),
+            ("options", IdleEvent::Options),
+            ("database", IdleEvent::Database),
+            ("update", IdleEvent::Update),
+            ("stored_playlist", IdleEvent::StoredPlaylist),
+            ("playlist", IdleEvent::Playlist),
+            ("output", IdleEvent::Output),
+            ("partition", IdleEvent::Partition),
+            ("sticker", IdleEvent::Sticker),
+            ("subscription", IdleEvent::Subscription),
+            ("message", IdleEvent::Message),
+            ("neighbor", IdleEvent::Neighbor),
+            ("mount", IdleEvent::Mount),
+        ];
+
+        for (raw, expected) in cases {
+            let mut events: Vec<IdleEvent> = Vec::new();
+            let handled = events.next_internal("changed", raw.to_string()).unwrap();
+            assert!(matches!(handled, LineHandled::Yes));
+            assert_eq!(events, vec![expected]);
+        }
+    }
+
+    #[test]
+    fn unknown_changed_value_returns_no_and_does_not_mutate() {
+        let mut events = vec![IdleEvent::Player];
+        let handled = events.next_internal("changed", "unknown".to_string()).unwrap();
+        assert!(matches!(handled, LineHandled::No { value } if value == "unknown"));
+        assert_eq!(events, vec![IdleEvent::Player]);
+    }
+
+    #[test]
+    fn non_changed_key_returns_no_even_for_known_value() {
+        let mut events: Vec<IdleEvent> = Vec::new();
+        let handled = events.next_internal("event", "player".to_string()).unwrap();
+        assert!(matches!(handled, LineHandled::No { value } if value == "player"));
+        assert_eq!(events, vec![]);
+    }
+
+    #[test]
+    fn preserves_order_and_duplicates_for_changed_lines() {
+        let mut events: Vec<IdleEvent> = Vec::new();
+        events.next_internal("changed", "player".to_string()).unwrap();
+        events.next_internal("changed", "database".to_string()).unwrap();
+        events.next_internal("changed", "player".to_string()).unwrap();
+
+        assert_eq!(
+            events,
+            vec![IdleEvent::Player, IdleEvent::Database, IdleEvent::Player]
+        );
     }
 }

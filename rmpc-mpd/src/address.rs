@@ -46,15 +46,14 @@ pub fn resolve(
     let (cfg_addr, cfg_pw) = resolve_config(addr_from_config, pw_from_config);
     let env = resolve_env();
 
-    if let Some(cli_addr) = cli_addr {
-        return (cli_addr, cli_pw);
-    }
+    let addr = cli_addr
+        .or_else(|| env.as_ref().map(|(addr, _)| addr.clone()))
+        .unwrap_or(cfg_addr);
+    let pw = cli_pw
+        .or_else(|| env.as_ref().and_then(|(_, pw)| pw.clone()))
+        .or(cfg_pw);
 
-    if let Some(env) = env {
-        return env;
-    }
-
-    (cfg_addr, cfg_pw)
+    (addr, pw)
 }
 
 fn resolve_config(addr: String, pw: Option<String>) -> (MpdAddress, Option<MpdPassword>) {
@@ -65,7 +64,7 @@ fn resolve_config(addr: String, pw: Option<String>) -> (MpdAddress, Option<MpdPa
     } else if let Some(path) = expanded.strip_prefix('@') {
         MpdAddress::AbstractSocket(path.to_owned())
     } else {
-        MpdAddress::IpAndPort(addr)
+        MpdAddress::IpAndPort(expanded.into_owned())
     };
 
     let pw: Option<MpdPassword> = pw.map(|pw| pw.into());
@@ -156,6 +155,9 @@ mod tests {
     #[test_case(                  None,           None, "~/cfg_sock",     None,                             None,         None, MpdAddress::SocketPath("/home/u123/cfg_sock".to_string()),                 None ; "socket path from config with tilde")]
     #[test_case(                  None,           None, "$HOME/cfg_sock", None,                             None,         None, MpdAddress::SocketPath("/home/u123/cfg_sock".to_string()),                 None ; "socket path from config with environment variable")]
     #[test_case(                  None,           None, "@mpd",           None,                             None,         None, MpdAddress::AbstractSocket("mpd".to_string()),                             None ; "abstract socket path from config")]
+    #[test_case(                  None, Some("cli-secret"), "127.0.0.1:7600", Some("cfg-secret"), Some("env-secret@192.168.0.1"), Some("6601"), MpdAddress::IpAndPort("192.168.0.1:6601".to_string()), Some("cli-secret".into()) ; "cli password overrides env and config without cli address")]
+    #[test_case(Some("127.0.0.1:6600"), None, "127.0.0.1:7600", Some("cfg-secret"),          None,         None, MpdAddress::IpAndPort("127.0.0.1:6600".to_string()),             Some("cfg-secret".into()) ; "config password used when cli address provided without cli password")]
+    #[test_case( Some("/tmp/cli_sock"), None, "127.0.0.1:7600", None,              Some("env-secret@192.168.0.1"), Some("6601"), MpdAddress::SocketPath("/tmp/cli_sock".to_string()), Some("env-secret".into()) ; "env password used when cli address provided without cli password")]
     #[test_case(Some("127.0.0.1:6600"), Some("secret"), "127.0.0.1:7600", None,              Some("192.168.0.1"), Some("6601"), MpdAddress::IpAndPort("127.0.0.1:6600".to_string()),      Some("secret".into()) ; "CLI password")]
     #[test_case( Some("/tmp/cli_sock"), Some("secret"), "127.0.0.1:7600", None,              Some("192.168.0.1"), Some("6601"), MpdAddress::SocketPath("/tmp/cli_sock".to_string()),      Some("secret".into()) ; "CLI with socket path and password")]
     #[test_case(                  None,           None, "127.0.0.1:7600", None,       Some("secret@192.168.0.1"), Some("6601"), MpdAddress::IpAndPort("192.168.0.1:6601".to_string()),    Some("secret".into()) ; "ENV password")]

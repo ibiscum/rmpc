@@ -13,6 +13,41 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- MPD address resolution now applies CLI/environment/config precedence independently for address and
+  password, so `--password` works even without `--address`; added focused regression coverage for
+  CLI-password-only and CLI-address-with-fallback-password scenarios.
+- MPD client `clear_playlist` now sends `playlistclear` instead of `rm` (which deletes playlists),
+  reconnect now uses the same binary-limit value as initial connect, and added focused regression
+  coverage for clear-vs-delete playlist command mapping.
+- MPD client reconnect handling now has focused regression coverage for handshake/command flow with
+  default binary limit, and added targeted regression coverage for `search(ignore_diacritics)`
+  command-list fallback behavior plus `list_stickers_multiple` mixed success/error recovery and
+  length guarantees.
+- MPD error parsing now classifies unknown numeric ACK error codes consistently (including values
+  above `u8`) as unknown-code errors, and `rmpc-mpd::errors` now has direct regression coverage for
+  ACK parse success/failure branches, `detail_or_display`, and I/O-error→`MpdError` mapping.
+- `rmpc-mpd::filter` docs now consistently reference `CustomQuery`, and added focused regression
+  coverage for `NotExact`/`NotRegex`/`CustomQuery`/`with_type` query generation, special-character
+  escaping in values, and the empty-filter query contract.
+- `rmpc-mpd::from_mpd` now has direct regression coverage for `split_line` delimiter/whitespace
+  behavior and `FromMpd::next` key-lowercasing, unknown-key success path, and error propagation;
+  also clarified the one-space trimming contract after `:`.
+- `rmpc-mpd::mpd_client` now emits `load <playlist>` without forced `0:` range when no position is
+  provided, formats positioned `load` ranges without stray spaces, rejects empty
+  `stringnormalization enable/disable` feature lists with explicit errors in all builds, and adds
+  focused command-builder regression coverage for load formatting, version gates, normalization
+  commands, and find/search query command shape.
+- `rmpc-mpd::proto_client` now propagates initial binary-read errors instead of swallowing them,
+  tightens `OK`/`list_OK` token detection to avoid false-positive `OK*` value classification, and
+  preserves non-newline-terminated value lines; added focused regression coverage for these paths
+  and for read-buffer reinitialization policy decisions.
+- `rmpc-mpd::queue_position` now returns explicit sign-without-number errors for `+`/`-` inputs,
+  and adds focused regression coverage for `as_mpd_str` output plus parse failure paths (empty
+  input, sign-only, and invalid numbers).
+- `rmpc-mpd::single_or_range` now guards against inclusive-end overflow during
+  `RangeInclusive`→exclusive conversion and rejects invalid `range(start, end)` inputs where
+  `end <= start`; added focused regression coverage for formatting, range conversions, overflow, and
+  invalid-range panics.
 - `Dir::remove_all_marked` now removes marked entries in descending-index order so adjacent marked
   rows are no longer skipped during deletion.
 - `DirOrSong` directory formatting now renders empty names as `Untitled`, aligning list rendering,
@@ -126,6 +161,25 @@ All notable changes to this project will be documented in this file.
   selection filtering.
 - Bumped `rmpc-mpd` crate version to `0.0.2-ibiscum.1` and aligned workspace dependency metadata
   so `rmpc` continues compiling against the updated local crate version.
+- `rmpc-mpd` current-song parsing now rejects non-finite/negative duration values without panic,
+  and adds focused regression coverage for core field parsing, repeated metadata accumulation,
+  ignored deprecated `time`, and malformed input error handling.
+- `rmpc-mpd` decoder parsing now keeps suffix/mime lists deterministically sorted for all decoders
+  (including the last parsed plugin) and adds focused regression coverage for multi-plugin parsing,
+  pre-plugin error handling, and unknown-key passthrough behavior.
+- `rmpc-mpd` idle-event parsing now validates the expected `changed` key before accepting events,
+  and adds focused regression coverage for full token mapping, unknown-token passthrough, and
+  duplicate/order preservation.
+- Documentation now explicitly notes that the VU meter requires the external `cava` binary to be
+  installed on the host OS.
+- Added dedicated Cava setup guide at `docs/cava_config.md` covering installation, pane setup,
+  configuration fields, and troubleshooting for displaying the VU meter.
+- Fixed Cava guide links to use repository-relative paths and removed an accidentally created empty
+  nested `tabs.rs` path artifact.
+- Expanded Cava guide with a concrete remote-host FIFO setup: MPD `audio_output` snippet, remote
+  rmpc config path locations, FIFO `cava` input example, and `Pane(Cava)` tab example.
+- Added `docs/rmpc-options.md`, a man-page-style command-line reference covering global options
+  and command/subcommand option usage.
 
 ## [0.12.0] - 2026-12-06
 
