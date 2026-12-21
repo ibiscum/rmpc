@@ -60,7 +60,7 @@ git fetch --dry-run upstream
 ```bash
 git checkout develop
 git fetch upstream
-git merge --no-ff upstream/master
+git merge --no-ff upstream/main
 ```
 
 ---
@@ -159,25 +159,25 @@ Add to README:
 
 ---
 
-## 9) Worked example: dry-run, then promote `develop` to `origin/master`
+## 9) Worked example: dry-run, then promote `develop` to `origin/main`
 
 This example shows a real release flow using a **SemVer pre-release suffix**.
 
 ### Example target
 - Friendly-fork version: `5.8.2-ibiscum.1`
-- Release tag on `master`: `5.8.2-ibiscum.1`
+- Release tag on `main`: `5.8.2-ibiscum.1`
 
 ### A) Dry-run first
 ```bash
 git fetch --all --prune
-git rev-list --count origin/master..develop
-git rev-list --count develop..origin/master
+git rev-list --count origin/main..develop
+git rev-list --count develop..origin/main
 ```
 
 Dry-run merge in an isolated worktree:
 ```bash
 tmp=$(mktemp -d)
-git worktree add --detach "$tmp" origin/master
+git worktree add --detach "$tmp" origin/main
 ( cd "$tmp" && git merge --no-ff --no-commit develop )
 ( cd "$tmp" && git merge --abort )
 git worktree remove --force "$tmp"
@@ -186,7 +186,7 @@ rmdir "$tmp"
 
 Optional push dry-run:
 ```bash
-git push --dry-run origin develop:master
+git push --dry-run origin develop:main
 ```
 
 ### B) Apply version + changelog updates
@@ -197,17 +197,17 @@ git push --dry-run origin develop:master
 make -j1 check
 ```
 
-### C) Promote to `master` and tag
+### C) Promote to `main` and tag
 ```bash
-git checkout master
-git merge --ff-only origin/master
+git checkout main
+git merge --ff-only origin/main
 git merge --no-ff develop
 git tag -a 5.8.2-ibiscum.1 -m "Release 5.8.2-ibiscum.1"
 ```
 
 ### D) Publish
 ```bash
-git push origin master
+git push origin main
 git push origin 5.8.2-ibiscum.1
 ```
 
