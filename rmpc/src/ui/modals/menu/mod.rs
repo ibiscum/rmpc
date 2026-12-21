@@ -45,6 +45,32 @@ pub mod modal;
 mod multi_action_section;
 mod select_section;
 
+fn parse_validated_rating(
+    value: &str,
+    min_rating: i32,
+    max_rating: i32,
+) -> std::result::Result<String, &'static str> {
+    let trimmed = value.trim();
+    let Ok(v) = trimmed.parse::<i32>() else {
+        return Err("Rating must be a valid number");
+    };
+
+    if v < min_rating {
+        return Err("min");
+    }
+
+    if v > max_rating {
+        return Err("max");
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn non_empty_trimmed(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 trait Section {
     fn down(&mut self) -> bool;
     fn up(&mut self) -> bool;
@@ -249,27 +275,26 @@ pub fn create_rating_modal<'a>(
             }
 
             let section = section.action(move |ctx, value| {
-                let Ok(v) = value.trim().parse::<i32>() else {
-                    status_error!("Rating must be a valid number");
-                    return;
+                let normalized = match parse_validated_rating(&value, min_rating, max_rating) {
+                    Ok(v) => v,
+                    Err("min") => {
+                        status_error!("Rating must be at least {min_rating}");
+                        return;
+                    }
+                    Err("max") => {
+                        status_error!("Rating must be at most {max_rating}");
+                        return;
+                    }
+                    Err(_) => {
+                        status_error!("Rating must be a valid number");
+                        return;
+                    }
                 };
 
-                if v < min_rating {
-                    status_error!("Rating must be at least {min_rating}");
-                    return;
-                }
-
-                if v > max_rating {
-                    status_error!("Rating must be at most {max_rating}");
-                    return;
-                }
-
-                if !value.trim().is_empty() {
-                    ctx.command(move |_, client| {
-                        client.set_sticker_multiple(RATING_STICKER, value, clone2)?;
-                        Ok(())
-                    });
-                }
+                ctx.command(move |_, client| {
+                    client.set_sticker_multiple(RATING_STICKER, normalized, clone2)?;
+                    Ok(())
+                });
             });
 
             Some(section)
@@ -397,12 +422,13 @@ pub fn create_save_modal<'a>(
             sect.add_initial_value(initial_playlist_name.unwrap_or_default(), ctx);
             let song_paths = song_paths.clone();
             sect.add_action(|ctx, value| {
-                if !value.is_empty() {
-                    ctx.command(move |_, client| {
-                        client.create_playlist(&value, song_paths)?;
-                        Ok(())
-                    });
-                }
+                let Some(value) = non_empty_trimmed(&value) else {
+                    return;
+                };
+                ctx.command(move |_, client| {
+                    client.create_playlist(&value, song_paths)?;
+                    Ok(())
+                });
             });
             Some(sect)
         })
@@ -688,4 +714,34 @@ where
         })
         .list_section(ctx, |section| Some(section.item("Cancel", |_ctx| Ok(()))))
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{non_empty_trimmed, parse_validated_rating};
+
+    #[test]
+    fn parse_validated_rating_trims_and_validates() {
+        assert_eq!(
+            parse_validated_rating(" 5 ", 1, 10).expect("expected valid rating after trimming"),
+            "5"
+        );
+        assert!(parse_validated_rating("x", 1, 10).is_err());
+        assert_eq!(
+            parse_validated_rating("0", 1, 10).expect_err("expected below-min rating to fail"),
+            "min"
+        );
+        assert_eq!(
+            parse_validated_rating("11", 1, 10)
+                .expect_err("expected above-max rating to fail"),
+            "max"
+        );
+    }
+
+    #[test]
+    fn non_empty_trimmed_rejects_blank_values() {
+        assert_eq!(non_empty_trimmed(" playlist "), Some("playlist".to_string()));
+        assert_eq!(non_empty_trimmed("   "), None);
+        assert_eq!(non_empty_trimmed(""), None);
+    }
 }

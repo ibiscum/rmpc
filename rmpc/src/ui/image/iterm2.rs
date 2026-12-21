@@ -207,7 +207,7 @@ mod tests {
         assert!(data.size > 0);
         assert!(data.img_width_px > 0);
         assert!(data.img_height_px > 0);
-        assert!(!data.content.is_empty());
+        assert_ne!(data.content, "");
     }
 
     #[test]
@@ -250,6 +250,6 @@ mod tests {
         let mut backend = Iterm2;
         let mut out = Vec::new();
         backend.hide(&mut out, Rect::new(0, 0, 2, 1), None).unwrap();
-        assert!(!out.is_empty());
+        assert_ne!(out, [] as [u8; 0]);
     }
 }

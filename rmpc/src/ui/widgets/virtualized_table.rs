@@ -66,7 +66,10 @@ where
         let original_offset = state.offset();
         let original_selected = state.inner.selected();
         *state.inner.offset_mut() = 0;
-        state.select(original_selected.map(|v| v.saturating_sub(original_offset)), 0);
+        let selected_in_viewport = original_selected
+            .and_then(|v| v.checked_sub(original_offset))
+            .filter(|&v| v < viewport_len);
+        state.select(selected_in_viewport, 0);
 
         let actual_rows = self
             .items
@@ -82,5 +85,85 @@ where
         // Restore the original state
         *state.inner.offset_mut() = original_offset;
         state.select(original_selected, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use ratatui::{
+        prelude::{Buffer, Constraint, Rect},
+        widgets::{Row, StatefulWidget, TableState},
+    };
+
+    use super::VirtualizedTable;
+    use crate::ui::dirstack::DirState;
+
+    #[test]
+    fn render_virtualizes_slice_and_restores_state() {
+        let items = [10, 11, 12, 13, 14];
+        let seen: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen_for_map = seen.clone();
+        let table = VirtualizedTable::new(&items)
+            .column_widths([Constraint::Length(3)])
+            .map_fn(move |idx, _| {
+                seen_for_map.borrow_mut().push(idx);
+                Row::new(vec![idx.to_string()])
+            });
+
+        let mut state: DirState<TableState> = DirState::default();
+        state.set_content_and_viewport_len(items.len(), 2);
+        state.set_offset(2);
+        state.select(Some(3), 0);
+
+        let area = Rect::new(0, 0, 10, 2);
+        let mut buf = Buffer::empty(area);
+        StatefulWidget::render(table, area, &mut buf, &mut state);
+
+        assert_eq!(*seen.borrow(), vec![2, 3]);
+        assert_eq!(state.offset(), 2);
+        assert_eq!(state.get_selected(), Some(3));
+    }
+
+    #[test]
+    fn render_with_selected_before_offset_restores_state() {
+        let items = [10, 11, 12, 13, 14];
+        let seen: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen_for_map = seen.clone();
+        let table = VirtualizedTable::new(&items)
+            .column_widths([Constraint::Length(3)])
+            .map_fn(move |idx, _| {
+                seen_for_map.borrow_mut().push(idx);
+                Row::new(vec![idx.to_string()])
+            });
+
+        let mut state: DirState<TableState> = DirState::default();
+        state.set_content_and_viewport_len(items.len(), 2);
+        state.select(Some(0), 0);
+        state.set_offset(2);
+
+        let area = Rect::new(0, 0, 10, 2);
+        let mut buf = Buffer::empty(area);
+        StatefulWidget::render(table, area, &mut buf, &mut state);
+
+        assert_eq!(*seen.borrow(), vec![2, 3]);
+        assert_eq!(state.get_selected(), Some(0));
+    }
+
+    #[test]
+    fn render_is_noop_without_viewport_len() {
+        let items = [1, 2, 3];
+        let area = Rect::new(0, 0, 10, 2);
+        let mut buf = Buffer::empty(area);
+
+        let mut state_without_viewport: DirState<TableState> = DirState::default();
+        state_without_viewport.select(Some(2), 0);
+        let table_with_map_fn = VirtualizedTable::new(&items)
+            .column_widths([Constraint::Length(3)])
+            .map_fn(|idx, _| Row::new(vec![idx.to_string()]));
+        StatefulWidget::render(table_with_map_fn, area, &mut buf, &mut state_without_viewport);
+        assert_eq!(state_without_viewport.get_selected(), Some(2));
+        assert_eq!(state_without_viewport.offset(), 0);
     }
 }

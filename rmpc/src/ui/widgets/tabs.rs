@@ -106,6 +106,7 @@ impl<'a> Tabs<'a> {
 
     pub fn titles(&mut self, titles: Vec<impl Into<Line<'a>>>) -> &mut Tabs<'a> {
         let titles: Vec<_> = titles.into_iter().map(Into::into).collect();
+        self.areas.resize(titles.len(), Rect::default());
         self.titles = titles;
         self
     }
@@ -161,7 +162,7 @@ impl Widget for &mut Tabs<'_> {
             self.titles.iter().map(|t| t.width() as u16).sum(),
             tabs_area.width,
             self.alignment,
-        ) + area.x;
+        ) + tabs_area.x;
 
         let titles_length = self.titles.len();
         for (i, title) in self.titles.iter().enumerate() {
@@ -185,7 +186,7 @@ impl Widget for &mut Tabs<'_> {
             x = pos.0.saturating_add(1);
             let remaining_width = tabs_area.right().saturating_sub(x);
             if remaining_width == 0 || last_title {
-                if i < self.areas.len().saturating_sub(2) {
+                if i + 1 < self.areas.len() {
                     // make the rest of the areas empty since we ran out of
                     // space
                     self.areas[i + 1..].iter_mut().for_each(|a| *a = Rect::default());
@@ -205,7 +206,11 @@ impl Widget for &mut Tabs<'_> {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::style::{Color, Modifier, Stylize};
+    use ratatui::{
+        prelude::Rect,
+        style::{Color, Modifier, Stylize},
+        widgets::{Block, Borders, Widget},
+    };
 
     use super::*;
 
@@ -219,5 +224,43 @@ mod tests {
                 .add_modifier(Modifier::BOLD)
                 .remove_modifier(Modifier::ITALIC)
         );
+    }
+
+    #[test]
+    fn titles_keeps_areas_in_sync() {
+        let mut tabs = Tabs::new(vec!["A"]);
+        tabs.titles(vec!["A", "B", "C"]);
+        assert_eq!(tabs.areas.len(), 3);
+
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        (&mut tabs).render(area, &mut buf);
+        assert_eq!(tabs.areas.len(), 3);
+    }
+
+    #[test]
+    fn render_uses_inner_block_origin_for_alignment() {
+        let mut tabs = Tabs::new(vec!["A"]).block(Block::default().borders(Borders::ALL));
+        let area = Rect::new(5, 0, 10, 3);
+        let mut buf = Buffer::empty(area);
+
+        (&mut tabs).render(area, &mut buf);
+
+        assert_eq!(tabs.areas[0].x, area.x + 1);
+    }
+
+    #[test]
+    fn render_clears_remaining_areas_when_width_is_exhausted() {
+        let mut tabs = Tabs::new(vec!["ABC", "DEF"]);
+        let wide = Rect::new(0, 0, 20, 1);
+        let mut wide_buf = Buffer::empty(wide);
+        (&mut tabs).render(wide, &mut wide_buf);
+        assert!(tabs.areas[1].width > 0);
+
+        let narrow = Rect::new(0, 0, 3, 1);
+        let mut narrow_buf = Buffer::empty(narrow);
+        (&mut tabs).render(narrow, &mut narrow_buf);
+
+        assert_eq!(tabs.areas[1], Rect::default());
     }
 }

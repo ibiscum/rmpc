@@ -33,8 +33,7 @@ impl InputManager {
     }
 
     pub fn create_buffer(&self, id: BufferId, initial_value: Option<&str>) {
-        self.buffers.borrow_mut().remove(&id);
-        self.buffers.borrow_mut().entry(id).or_insert(InputBuffer::new(initial_value));
+        self.buffers.borrow_mut().insert(id, InputBuffer::new(initial_value));
     }
 
     pub fn as_spans(
@@ -117,6 +116,7 @@ impl InputManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::input::{InputEvent, InputResultEvent};
 
     #[test]
     fn destroying_another_buffer_keeps_insert_mode() {
@@ -140,5 +140,62 @@ mod tests {
         input.destroy_buffer(active);
 
         assert!(input.is_normal_mode());
+    }
+
+    #[test]
+    fn create_buffer_replaces_existing_content() {
+        let input = InputManager::default();
+        let id = BufferId::new();
+        input.create_buffer(id, Some("first"));
+        assert_eq!(input.value(id), "first");
+
+        input.create_buffer(id, Some("second"));
+
+        assert_eq!(input.value(id), "second");
+    }
+
+    #[test]
+    fn clear_all_buffers_resets_mode() {
+        let input = InputManager::default();
+        let id = BufferId::new();
+        input.insert_mode(id);
+
+        input.clear_all_buffers();
+
+        assert!(input.is_normal_mode());
+        assert_eq!(input.value(id), "");
+    }
+
+    #[test]
+    fn handle_input_returns_none_in_normal_mode() {
+        let input = InputManager::default();
+
+        let result = input.handle_input(Some(InputEvent::Push('a')));
+
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn handle_input_in_insert_mode_creates_and_updates_buffer() {
+        let input = InputManager::default();
+        let id = BufferId::new();
+        input.insert_mode(id);
+
+        let result = input.handle_input(Some(InputEvent::Push('a')));
+
+        assert!(matches!(result, Some(InputResultEvent::Push)));
+        assert_eq!(input.value(id), "a");
+    }
+
+    #[test]
+    fn set_and_clear_buffer_are_forwarded() {
+        let input = InputManager::default();
+        let id = BufferId::new();
+
+        input.set_buffer("value".to_owned(), id);
+        assert_eq!(input.value(id), "value");
+
+        input.clear_buffer(id);
+        assert_eq!(input.value(id), "");
     }
 }

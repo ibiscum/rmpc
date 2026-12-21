@@ -111,6 +111,6 @@ mod tests {
     fn clear_area_handles_zero_sized_area() {
         let mut out = Vec::new();
         clear_area(&mut out, None, Rect::new(0, 0, 0, 0)).unwrap();
-        assert!(!out.is_empty());
+        assert_ne!(out, [] as [u8; 0]);
     }
 }

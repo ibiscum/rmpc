@@ -57,6 +57,7 @@ use crate::{
 type MpdResult<T> = Result<T, MpdError>;
 
 pub const MIN_SUPPORTED_VERSION: Version = Version { major: 0, minor: 23, patch: 5 };
+const DEFAULT_BINARY_LIMIT: u64 = 1 << 18;
 
 pub struct Client<'name> {
     name: &'name str,
@@ -248,7 +249,7 @@ impl<'name> Client<'name> {
 
         // 2^18 seems to be max limit supported by MPD and higher values dont
         // have any effect
-        client.binary_limit(2u64.pow(18))?;
+        client.binary_limit(DEFAULT_BINARY_LIMIT)?;
         client.supported_commands = client.commands()?.0.into_iter().collect();
 
         Ok(client)
@@ -265,7 +266,7 @@ impl<'name> Client<'name> {
                 TcpOrUnixStream::Unix(UnixStream::connect_addr(&addr)?)
             }
             #[cfg(not(target_os = "linux"))]
-            MpdAddress::AbstractSocket(addr) => {
+            MpdAddress::AbstractSocket(_addr) => {
                 return Err(MpdError::Generic(
                     "Abstract socket only supported on Linux".to_string(),
                 ));
@@ -318,7 +319,7 @@ impl<'name> Client<'name> {
 
         self.supported_commands = self.commands()?.0.into_iter().collect();
 
-        self.binary_limit(1024 * 1024 * 5)?;
+        self.binary_limit(DEFAULT_BINARY_LIMIT)?;
 
         Ok(self)
     }
@@ -722,7 +723,7 @@ impl MpdClient for Client<'_> {
     }
 
     fn clear_playlist(&mut self, name: &str) -> MpdResult<()> {
-        self.send_delete_playlist(name).and_then(|()| self.read_ok())
+        self.send_clear_playlist(name).and_then(|()| self.read_ok())
     }
 
     fn delete_from_playlist(&mut self, name: &str, range: &SingleOrRange) -> MpdResult<()> {
@@ -914,5 +915,224 @@ impl MpdClient for Client<'_> {
 
     fn string_normalization_clear(&mut self) -> MpdResult<()> {
         self.send_string_normalization_clear().and_then(|()| self.read_ok())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::{
+        collections::HashSet,
+        fs,
+        io::{BufRead, BufReader, Write},
+        os::unix::net::{UnixListener, UnixStream},
+        path::PathBuf,
+        thread,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use rmpc_shared::version::Version;
+
+    use super::{Client, MpdAddress, TcpOrUnixStream, DEFAULT_BINARY_LIMIT};
+    use crate::{
+        commands::stickers::Stickers,
+        filter::{Filter, Tag},
+        mpd_client::MpdClient,
+    };
+
+    fn client_with_peer() -> (Client<'static>, UnixStream) {
+        let (client_side, peer_side) = UnixStream::pair().unwrap();
+        let read_side = client_side.try_clone().unwrap();
+        let client = Client {
+            name: "test-client",
+            rx: BufReader::new(TcpOrUnixStream::Unix(read_side)),
+            stream: TcpOrUnixStream::Unix(client_side),
+            addr: MpdAddress::SocketPath("/tmp/rmpc-mpd-test.sock".to_string()),
+            password: None,
+            version: Version::new(0, 24, 0),
+            config: None,
+            supported_commands: HashSet::new(),
+            partition: None,
+            autocreate_partition: false,
+            enable_keepalive: false,
+        };
+        (client, peer_side)
+    }
+
+    fn temp_socket_path(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time should move forward")
+            .as_nanos();
+        std::env::temp_dir().join(format!("rmpc-mpd-client-{label}-{}-{nanos}.sock", std::process::id()))
+    }
+
+    #[test]
+    fn clear_playlist_uses_playlistclear_command() {
+        let (mut client, mut peer) = client_with_peer();
+        let server = thread::spawn(move || {
+            let mut reader = BufReader::new(peer.try_clone().unwrap());
+            let mut command = String::new();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "playlistclear \"my list\"\n");
+            peer.write_all(b"OK\n").unwrap();
+        });
+
+        client.clear_playlist("my list").unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn delete_playlist_uses_rm_command() {
+        let (mut client, mut peer) = client_with_peer();
+        let server = thread::spawn(move || {
+            let mut reader = BufReader::new(peer.try_clone().unwrap());
+            let mut command = String::new();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "rm \"my list\"\n");
+            peer.write_all(b"OK\n").unwrap();
+        });
+
+        client.delete_playlist("my list").unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reconnect_applies_default_binary_limit() {
+        let socket_path = temp_socket_path("reconnect");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let (client_side, _peer_side) = UnixStream::pair().unwrap();
+        let read_side = client_side.try_clone().unwrap();
+        let mut client = Client {
+            name: "test-client",
+            rx: BufReader::new(TcpOrUnixStream::Unix(read_side)),
+            stream: TcpOrUnixStream::Unix(client_side),
+            addr: MpdAddress::SocketPath(socket_path.to_string_lossy().to_string()),
+            password: None,
+            version: Version::new(0, 24, 0),
+            config: None,
+            supported_commands: HashSet::new(),
+            partition: None,
+            autocreate_partition: false,
+            enable_keepalive: false,
+        };
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(b"OK MPD 0.24.0\n").unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+
+            let mut command = String::new();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "commands\n");
+            stream.write_all(b"command: clear\nOK\n").unwrap();
+
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, format!("binarylimit {DEFAULT_BINARY_LIMIT}\n"));
+            stream.write_all(b"OK\n").unwrap();
+        });
+
+        client.reconnect().unwrap();
+        server.join().unwrap();
+        fs::remove_file(socket_path).unwrap();
+    }
+
+    #[test]
+    fn search_with_ignore_diacritics_uses_command_list_when_supported() {
+        let (mut client, mut peer) = client_with_peer();
+        client.supported_commands.insert("stringnormalization".to_string());
+        let server = thread::spawn(move || {
+            let mut reader = BufReader::new(peer.try_clone().unwrap());
+            let mut command = String::new();
+
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "command_list_begin\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "stringnormalization enable strip_diacritics\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "search \"((Artist == 'Bjork'))\"\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "stringnormalization disable strip_diacritics\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "command_list_end\n");
+
+            peer.write_all(b"OK\n").unwrap();
+        });
+
+        let filter = [Filter::new(Tag::Artist, "Bjork")];
+        let result = client.search(&filter, true).unwrap();
+        assert_eq!(result.len(), 0);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn search_with_ignore_diacritics_falls_back_when_unsupported() {
+        let (mut client, mut peer) = client_with_peer();
+        let server = thread::spawn(move || {
+            let mut reader = BufReader::new(peer.try_clone().unwrap());
+            let mut command = String::new();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "search \"((Artist == 'Bjork'))\"\n");
+            peer.write_all(b"OK\n").unwrap();
+        });
+
+        let filter = [Filter::new(Tag::Artist, "Bjork")];
+        let result = client.search(&filter, true).unwrap();
+        assert_eq!(result.len(), 0);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn list_stickers_multiple_returns_defaults_for_failures_and_preserves_length() {
+        let (mut client, mut peer) = client_with_peer();
+        let server = thread::spawn(move || {
+            let mut reader = BufReader::new(peer.try_clone().unwrap());
+            let mut command = String::new();
+
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "command_list_ok_begin\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "sticker list song \"uri-a\"\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "sticker list song \"uri-b\"\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "sticker list song \"uri-c\"\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "command_list_end\n");
+
+            peer.write_all(
+                b"sticker: mood=happy\nOK\nACK [50@1] {sticker list} no such sticker\n",
+            )
+            .unwrap();
+
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "command_list_ok_begin\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "sticker list song \"uri-c\"\n");
+            command.clear();
+            reader.read_line(&mut command).unwrap();
+            assert_eq!(command, "command_list_end\n");
+
+            peer.write_all(b"sticker: mood=calm\nOK\nOK\n").unwrap();
+        });
+
+        let result = client.list_stickers_multiple(&["uri-a", "uri-b", "uri-c"]).unwrap();
+        assert_eq!(result.len(), 3);
+        assert_eq!(result[0].0.get("mood"), Some(&"happy".to_string()));
+        assert_eq!(result[1].0, Stickers::default().0);
+        assert_eq!(result[2].0.get("mood"), Some(&"calm".to_string()));
+
+        server.join().unwrap();
     }
 }

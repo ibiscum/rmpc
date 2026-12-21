@@ -45,6 +45,12 @@ impl FromStr for Version {
             "Cannot parse patch version from '{s}'"
         )))?;
 
+        if parts.next().is_some() {
+            return Err(VersionParseError::InvalidFormat(format!(
+                "Expected 'major.minor.patch' format, got '{s}'"
+            )));
+        }
+
         Ok(Self { major: major.parse()?, minor: minor.parse()?, patch: patch.parse()? })
     }
 }
@@ -67,7 +73,7 @@ impl PartialOrd for Version {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use crate::version::Version;
+    use crate::version::{Version, VersionParseError};
 
     #[test]
     fn test_version_eq() {
@@ -99,5 +105,41 @@ mod tests {
         let version_2: Version = "0.22.0".parse().unwrap();
 
         assert!(version_1 > version_2);
+    }
+
+    #[test]
+    fn test_version_parse_trims_input() {
+        let version: Version = " 1.2.3 ".parse().unwrap();
+        assert_eq!(version, Version::new(1, 2, 3));
+    }
+
+    #[test]
+    fn test_version_parse_rejects_too_many_parts() {
+        let err = "1.2.3.4".parse::<Version>().unwrap_err();
+        assert!(matches!(err, VersionParseError::InvalidFormat(_)));
+    }
+
+    #[test]
+    fn test_version_parse_rejects_too_few_parts() {
+        let err = "1.2".parse::<Version>().unwrap_err();
+        assert!(matches!(err, VersionParseError::InvalidFormat(_)));
+    }
+
+    #[test]
+    fn test_version_parse_rejects_non_numeric_values() {
+        let err = "1.x.3".parse::<Version>().unwrap_err();
+        assert!(matches!(err, VersionParseError::Parse(_)));
+    }
+
+    #[test]
+    fn test_version_parse_rejects_out_of_range_values() {
+        let err = "256.0.0".parse::<Version>().unwrap_err();
+        assert!(matches!(err, VersionParseError::Parse(_)));
+    }
+
+    #[test]
+    fn test_version_display_roundtrip() {
+        let version: Version = "12.34.56".parse().unwrap();
+        assert_eq!(version.to_string(), "12.34.56");
     }
 }

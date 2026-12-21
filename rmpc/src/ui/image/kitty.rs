@@ -688,7 +688,7 @@ mod tests {
             VerticalAlign::Center,
         )
         .unwrap_err();
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
     }
 
     #[test]

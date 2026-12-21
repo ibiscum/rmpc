@@ -12,12 +12,16 @@ use vergen_gitcl::{Emitter, GitclBuilder};
 
 static NAME: &str = "rmpc";
 
+fn target_artifact_dir(kind: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent().ok_or_else(|| {
+        std::io::Error::other("Parent path for CARGO_MANIFEST_DIR does not exist")
+    })?;
+    Ok(repo_root.join("target").join(kind))
+}
+
 fn generate_man_pages(cmd: ClapCommand) -> Result<(), Box<dyn Error>> {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("Parent path for CARGO_MANIFEST_DIR to be exist")
-        .join("target")
-        .join("man");
+    let out = target_artifact_dir("man")?;
     let mut buffer = Vec::default();
 
     Man::new(cmd).render(&mut buffer)?;
@@ -27,11 +31,7 @@ fn generate_man_pages(cmd: ClapCommand) -> Result<(), Box<dyn Error>> {
 }
 
 fn generate_shell_completions(mut cmd: ClapCommand) -> Result<(), Box<dyn Error>> {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("Parent path for CARGO_MANIFEST_DIR to be exist")
-        .join("target")
-        .join("completions");
+    let out = target_artifact_dir("completions")?;
 
     std::fs::create_dir_all(&out)?;
     for shell in [Bash, Fish, Zsh] {

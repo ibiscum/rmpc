@@ -41,15 +41,24 @@ impl Widget for Header<'_> {
                 return;
             };
             let template = PropertyTemplates(&config.theme.header.rows[row].left);
-            let widget = template.format(song, self.ctx, &self.ctx.config).left_aligned();
+            let widget = template
+                .format(song, self.ctx, &self.ctx.config)
+                .style(config.as_text_style())
+                .left_aligned();
             widget.render(left, buf);
 
             let template = PropertyTemplates(&config.theme.header.rows[row].center);
-            let widget = template.format(song, self.ctx, &self.ctx.config).centered();
+            let widget = template
+                .format(song, self.ctx, &self.ctx.config)
+                .style(config.as_text_style())
+                .centered();
             widget.render(center, buf);
 
             let template = PropertyTemplates(&config.theme.header.rows[row].right);
-            let widget = template.format(song, self.ctx, &self.ctx.config).right_aligned();
+            let widget = template
+                .format(song, self.ctx, &self.ctx.config)
+                .style(config.as_text_style())
+                .right_aligned();
             widget.render(right, buf);
         }
     }
@@ -86,5 +95,55 @@ impl<'a> PropertyTemplates<'a> {
 impl<'a> Header<'a> {
     pub fn new(ctx: &'a Ctx) -> Self {
         Self { ctx }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+    use rstest::rstest;
+
+    use super::{Header, PropertyTemplates};
+    use crate::{
+        config::theme::properties::{Property, PropertyKind, PropertyKindOrText},
+        ctx::Ctx,
+        tests::fixtures::ctx,
+    };
+
+    #[rstest]
+    fn property_templates_format_preserves_text_order(ctx: Ctx) {
+        let templates = vec![
+            Property {
+                kind: PropertyKindOrText::<PropertyKind>::Text("A".into()),
+                style: None,
+                default: None,
+            },
+            Property {
+                kind: PropertyKindOrText::<PropertyKind>::Text("B".into()),
+                style: None,
+                default: None,
+            },
+        ];
+        let templates = PropertyTemplates::new(&templates);
+        let got = templates.format(None, &ctx, &ctx.config);
+        assert_eq!(got.to_string(), "AB");
+    }
+
+    #[rstest]
+    fn header_render_handles_empty_rows(mut ctx: Ctx) {
+        let config = std::sync::Arc::make_mut(&mut ctx.config);
+        config.theme.header.rows.clear();
+        let area = Rect::new(0, 0, 20, 2);
+        let mut buf = Buffer::empty(area);
+
+        Header::new(&ctx).render(area, &mut buf);
+    }
+
+    #[rstest]
+    fn header_render_handles_tiny_area(ctx: Ctx) {
+        let area = Rect::new(0, 0, 1, 1);
+        let mut buf = Buffer::empty(area);
+
+        Header::new(&ctx).render(area, &mut buf);
     }
 }

@@ -100,21 +100,22 @@ impl Widget for Input<'_> {
             return;
         };
 
-        let input_area = input_area.inner(Margin { horizontal: 0, vertical: 0 });
-
-        let block_border_style =
-            if self.focused { self.focused_style } else { self.unfocused_style };
+        let is_active = self.buffer_id.is_some_and(|id| self.ctx.input.is_active(id));
+        let block_border_style = if self.focused || is_active {
+            self.focused_style
+        } else {
+            self.unfocused_style
+        };
 
         let label = Paragraph::new(self.label).wrap(Wrap { trim: false }).style(self.label_style);
 
         let mut text =
             self.buffer_id.map_or(vec![Span::styled(self.text, self.input_style)], |id| {
-                let is_active = self.ctx.input.is_active(id);
                 self.ctx.input.as_spans(
                     id,
                     input_area.width.saturating_sub(if self.borderless { 0 } else { 2 }),
                     self.input_style,
-                    is_active,
+                    self.ctx.input.is_active(id),
                 )
             });
 
@@ -140,5 +141,90 @@ impl Widget for Input<'_> {
             text_area.inner(Margin { horizontal: 0, vertical: u16::from(!self.borderless) }),
             buf,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Style},
+        widgets::Widget,
+    };
+    use super::Input;
+    use crate::{ctx::Ctx, tests::fixtures::ctx, ui::input::BufferId};
+
+    fn row_as_string(buf: &Buffer, y: u16, width: u16) -> String {
+        let mut out = String::new();
+        for x in 0..width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out
+    }
+
+    #[rstest::rstest]
+    fn static_input_renders_placeholder_when_text_is_empty(ctx: Ctx) {
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        Input::new_static()
+            .ctx(&ctx)
+            .text("")
+            .placeholder("ph")
+            .label("")
+            .borderless(true)
+            .call()
+            .render(area, &mut buf);
+
+        assert!(row_as_string(&buf, 0, area.width).contains("ph"));
+    }
+
+    #[rstest::rstest]
+    fn static_input_prefers_text_over_placeholder(ctx: Ctx) {
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        Input::new_static()
+            .ctx(&ctx)
+            .text("txt")
+            .placeholder("ph")
+            .label("")
+            .borderless(true)
+            .call()
+            .render(area, &mut buf);
+
+        let rendered = row_as_string(&buf, 0, area.width);
+        assert!(rendered.contains("txt"));
+        assert!(!rendered.contains("ph"));
+    }
+
+    #[rstest::rstest]
+    fn active_buffer_uses_focused_border_style(ctx: Ctx) {
+        let id = BufferId::new();
+        ctx.input.create_buffer(id, None);
+        ctx.input.insert_mode(id);
+
+        let area = Rect::new(0, 0, 20, 3);
+        let mut buf = Buffer::empty(area);
+        Input::builder()
+            .ctx(&ctx)
+            .buffer_id(id)
+            .label("L")
+            .focused(false)
+            .focused_style(Style::default().fg(Color::Red))
+            .unfocused_style(Style::default().fg(Color::Blue))
+            .build()
+            .render(area, &mut buf);
+
+        assert_eq!(buf[(3, 0)].fg, Color::Red);
+    }
+
+    #[rstest::rstest]
+    fn render_handles_zero_height_area(ctx: Ctx) {
+        let id = BufferId::new();
+        ctx.input.create_buffer(id, None);
+        let area = Rect::new(0, 0, 20, 0);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+
+        Input::builder().ctx(&ctx).buffer_id(id).label("L").build().render(area, &mut buf);
     }
 }

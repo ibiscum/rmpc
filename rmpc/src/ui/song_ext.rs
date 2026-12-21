@@ -616,6 +616,10 @@ impl SongExt for Song {
         ctx: &'stickers Ctx,
     ) -> Option<Line<'song>> {
         let mut line = self.as_line(format, tag_separator, strategy, ctx)?;
+        if max_len == 0 {
+            line.spans.clear();
+            return Some(line);
+        }
 
         let mut remaining = max_len;
         let mut idx = 0;
@@ -641,8 +645,8 @@ impl SongExt for Song {
 
             if remaining < ellipsis_width {
                 // No space even for the configured ellipsis, just default the
-                // whole line to "…"
-                span.content = Cow::Borrowed("…");
+                // whole line to the configured ellipsis
+                span.content = Cow::Owned(symbols.ellipsis.clone());
                 line.spans.truncate(idx + 1);
                 break;
             }
@@ -675,8 +679,8 @@ impl SongExt for Song {
     }
 }
 
-/// Formats a timestamp as `YYYY-MM-DD HH:MM:SS UTC`, matching the format used
-/// before the switch from chrono to jiff.
+/// Formats a timestamp as `YYYY-MM-DD HH:MM:SS.ssssss UTC`, matching the
+/// precision preserved after the switch from chrono to jiff.
 fn format_timestamp(ts: jiff::Timestamp) -> String {
     ts.strftime("%Y-%m-%d %H:%M:%S%.f UTC").to_string()
 }
@@ -685,10 +689,19 @@ fn format_timestamp(ts: jiff::Timestamp) -> String {
 mod tests {
     use std::collections::HashMap;
 
+    use ratatui::text::Line;
     use rmpc_mpd::commands::Song;
     use rstest::rstest;
 
-    use super::SongExt;
+    use super::{SongExt, format_timestamp};
+    use crate::{
+        config::theme::{
+            SymbolsConfig,
+            TagResolutionStrategy,
+            properties::{Property, PropertyKindOrText, SongProperty},
+        },
+        tests::fixtures::ctx,
+    };
 
     fn song(file: &str, realuri: Option<&str>) -> Song {
         let mut metadata = HashMap::new();
@@ -718,5 +731,65 @@ mod tests {
         let song = song(file, realuri);
 
         assert_eq!(song.file_ext().as_deref(), expected);
+    }
+
+    fn line_content(line: &Line<'_>) -> String {
+        line.spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn format_timestamp_includes_fractional_seconds() {
+        let ts = "2024-01-02T03:04:05.123456Z".parse().expect("timestamp should parse");
+        assert_eq!(format_timestamp(ts), "2024-01-02 03:04:05.123456 UTC");
+    }
+
+    #[rstest]
+    fn as_line_ellipsized_uses_configured_ellipsis_when_too_narrow(ctx: crate::ctx::Ctx) {
+        let song = song("very/long/track.flac", None);
+        let symbols = SymbolsConfig {
+            ellipsis: "~~~".to_string(),
+            ..SymbolsConfig::default()
+        };
+        let format = Property {
+            kind: PropertyKindOrText::Property(SongProperty::File),
+            style: None,
+            default: None,
+        };
+
+        let line = song
+            .as_line_ellipsized(
+                &format,
+                1,
+                &symbols,
+                "",
+                TagResolutionStrategy::All,
+                &ctx,
+            )
+            .expect("ellipsized line should be returned");
+
+        assert_eq!(line_content(&line), "~~~");
+    }
+
+    #[rstest]
+    fn as_line_ellipsized_with_zero_max_len_returns_empty_line(ctx: crate::ctx::Ctx) {
+        let song = song("track.flac", None);
+        let format = Property {
+            kind: PropertyKindOrText::Property(SongProperty::File),
+            style: None,
+            default: None,
+        };
+
+        let line = song
+            .as_line_ellipsized(
+                &format,
+                0,
+                &SymbolsConfig::default(),
+                "",
+                TagResolutionStrategy::All,
+                &ctx,
+            )
+            .expect("ellipsized line should be returned");
+
+        assert_eq!(line.spans.len(), 0);
     }
 }

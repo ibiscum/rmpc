@@ -751,9 +751,15 @@ impl<T: SocketClient> MpdCommand for T {
     }
 
     fn send_load_playlist(&mut self, name: &str, position: Option<QueuePosition>) -> MpdResult<()> {
-        let position_arg: String =
-            position.map_or(String::new(), |v| format!(" {}", v.as_mpd_str()));
-        self.execute(&format!("load {} 0:{position_arg}", name.quote_and_escape()))
+        if let Some(position) = position {
+            self.execute(&format!(
+                "load {} 0:{}",
+                name.quote_and_escape(),
+                position.as_mpd_str()
+            ))
+        } else {
+            self.execute(&format!("load {}", name.quote_and_escape()))
+        }
     }
 
     fn send_rename_playlist(&mut self, name: &str, new_name: &str) -> MpdResult<()> {
@@ -948,7 +954,11 @@ impl<T: SocketClient> MpdCommand for T {
         &mut self,
         features: &[StringNormalizationFeature],
     ) -> MpdResult<()> {
-        debug_assert_ne!(features, &[]);
+        if features.is_empty() {
+            return Err(MpdError::Generic(
+                "stringnormalization enable requires at least one feature".to_string(),
+            ));
+        }
 
         let mut buf = String::from("stringnormalization enable");
         for feature in features {
@@ -962,7 +972,11 @@ impl<T: SocketClient> MpdCommand for T {
         &mut self,
         features: &[StringNormalizationFeature],
     ) -> MpdResult<()> {
-        debug_assert_ne!(features, &[]);
+        if features.is_empty() {
+            return Err(MpdError::Generic(
+                "stringnormalization disable requires at least one feature".to_string(),
+            ));
+        }
 
         let mut buf = String::from("stringnormalization disable");
         for feature in features {
@@ -1207,5 +1221,140 @@ mod strext_tests {
         let result = input.quote_and_escape();
 
         assert_eq!(result, "\"test\\\\test\\\",h,\"");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod command_tests {
+    use std::io::{BufRead, BufReader, Cursor};
+
+    use rmpc_shared::version::Version;
+
+    use super::{MpdCommand, SaveMode, StringNormalizationFeature};
+    use crate::{errors::MpdError, filter::Filter, queue_position::QueuePosition};
+
+    struct CommandRecorder {
+        version: Version,
+        read: BufReader<Cursor<Vec<u8>>>,
+        writes: Vec<String>,
+    }
+
+    impl CommandRecorder {
+        fn new(version: Version) -> Self {
+            Self { version, read: BufReader::new(Cursor::new(Vec::new())), writes: Vec::new() }
+        }
+
+        fn command(&self, idx: usize) -> &str {
+            self.writes[idx].trim_end_matches('\n')
+        }
+    }
+
+    impl crate::proto_client::SocketClient for CommandRecorder {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            self.writes.push(String::from_utf8(bytes.to_vec()).unwrap());
+            Ok(())
+        }
+
+        fn read(&mut self) -> &mut impl BufRead {
+            &mut self.read
+        }
+
+        fn clear_read_buf(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn version(&self) -> Version {
+            self.version
+        }
+    }
+
+    #[test]
+    fn send_load_playlist_without_position_omits_range_arg() {
+        let mut client = CommandRecorder::new(Version::new(0, 25, 0));
+        client.send_load_playlist("favorites", None).unwrap();
+        assert_eq!(client.command(0), "load \"favorites\"");
+    }
+
+    #[test]
+    fn send_load_playlist_with_position_formats_range_without_extra_space() {
+        let mut client = CommandRecorder::new(Version::new(0, 25, 0));
+        client
+            .send_load_playlist("favorites", Some(QueuePosition::RelativeAdd(2)))
+            .unwrap();
+        assert_eq!(client.command(0), "load \"favorites\" 0:+2");
+    }
+
+    #[test]
+    fn send_string_normalization_enable_requires_features() {
+        let mut client = CommandRecorder::new(Version::new(0, 25, 0));
+        let err = client
+            .send_string_normalization_enable(&[])
+            .expect_err("empty features should be rejected");
+        assert_eq!(
+            err,
+            MpdError::Generic("stringnormalization enable requires at least one feature".to_string())
+        );
+    }
+
+    #[test]
+    fn send_string_normalization_disable_requires_features() {
+        let mut client = CommandRecorder::new(Version::new(0, 25, 0));
+        let err = client
+            .send_string_normalization_disable(&[])
+            .expect_err("empty features should be rejected");
+        assert_eq!(
+            err,
+            MpdError::Generic(
+                "stringnormalization disable requires at least one feature".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn send_get_volume_is_version_gated() {
+        let mut unsupported = CommandRecorder::new(Version::new(0, 22, 9));
+        assert_eq!(
+            unsupported.send_get_volume(),
+            Err(MpdError::UnsupportedMpdVersion("getvol can be used since MPD 0.23.0"))
+        );
+
+        let mut supported = CommandRecorder::new(Version::new(0, 23, 0));
+        supported.send_get_volume().unwrap();
+        assert_eq!(supported.command(0), "getvol");
+    }
+
+    #[test]
+    fn send_save_queue_as_playlist_with_mode_is_version_gated() {
+        let mut unsupported = CommandRecorder::new(Version::new(0, 23, 9));
+        assert_eq!(
+            unsupported.send_save_queue_as_playlist("list", Some(SaveMode::Replace)),
+            Err(MpdError::UnsupportedMpdVersion("save mode can be used since MPD 0.24.0"))
+        );
+
+        let mut supported = CommandRecorder::new(Version::new(0, 24, 0));
+        supported.send_save_queue_as_playlist("list", Some(SaveMode::Replace)).unwrap();
+        assert_eq!(supported.command(0), "save \"list\" \"replace\"");
+    }
+
+    #[test]
+    fn send_find_and_search_emit_parenthesized_query() {
+        let mut client = CommandRecorder::new(Version::new(0, 25, 0));
+        let filter = [Filter::new(crate::filter::Tag::Artist, "Bjork")];
+
+        client.send_find(&filter).unwrap();
+        client.send_search(&filter).unwrap();
+
+        assert_eq!(client.command(0), "find \"((Artist == 'Bjork'))\"");
+        assert_eq!(client.command(1), "search \"((Artist == 'Bjork'))\"");
+    }
+
+    #[test]
+    fn send_string_normalization_enable_with_feature_emits_command() {
+        let mut client = CommandRecorder::new(Version::new(0, 25, 0));
+        client
+            .send_string_normalization_enable(&[StringNormalizationFeature::StripDiacritics])
+            .unwrap();
+        assert_eq!(client.command(0), "stringnormalization enable strip_diacritics");
     }
 }

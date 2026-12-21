@@ -82,6 +82,10 @@ impl ListSection {
 
 impl Section for ListSection {
     fn down(&mut self) -> bool {
+        if self.items.is_empty() {
+            return false;
+        }
+
         let initial_selected = self.state.get_selected();
         self.state.next(0, false);
 
@@ -98,6 +102,10 @@ impl Section for ListSection {
     }
 
     fn up(&mut self) -> bool {
+        if self.items.is_empty() {
+            return false;
+        }
+
         let initial_selected = self.state.get_selected();
         self.state.prev(0, true);
 
@@ -145,6 +153,7 @@ impl Section for ListSection {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, filter: Option<&str>, ctx: &Ctx) {
+        let lowered_filter = filter.map(str::to_lowercase);
         let should_show_scrollbar = ctx.config.as_styled_scrollbar().is_some()
             && self.max_height.is_some_and(|h| h < self.items.len());
 
@@ -169,7 +178,7 @@ impl Section for ListSection {
 
             if self.state.get_selected().is_some_and(|i| i == idx) {
                 text = text.style(self.current_item_style);
-            } else if let Some(f) = filter
+            } else if let Some(f) = lowered_filter.as_deref()
                 && item.label.to_lowercase().contains(f)
             {
                 text = text.style(
@@ -207,5 +216,125 @@ impl Section for ListSection {
 
     fn item_labels_iter(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         Box::new(self.items.iter().map(|i| i.label.as_str()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use ratatui::{layout::{Position, Rect}, style::Style};
+    use rstest::rstest;
+
+    use super::{ListSection, ListSectionArea, Section};
+    use crate::{ctx::Ctx, tests::fixtures::ctx};
+
+    fn section_with_items() -> ListSection {
+        let mut section = ListSection::new(Style::default());
+        section
+            .add_item("first", |_| Ok(()))
+            .add_item("second", |_| Ok(()))
+            .add_item("third", |_| Ok(()));
+        section.state.set_content_and_viewport_len(section.items.len(), section.items.len());
+        section
+    }
+
+    #[test]
+    fn down_returns_false_for_empty_section() {
+        let mut section = ListSection::new(Style::default());
+        assert!(!section.down());
+    }
+
+    #[test]
+    fn up_returns_false_for_empty_section() {
+        let mut section = ListSection::new(Style::default());
+        assert!(!section.up());
+    }
+
+    #[test]
+    fn down_on_last_item_unselects_and_returns_false() {
+        let mut section = section_with_items();
+        section.state.select(Some(2), 0);
+        section.state.set_offset(1);
+
+        assert!(!section.down());
+        assert_eq!(section.state.get_selected(), None);
+        assert_eq!(section.state.offset(), 1);
+    }
+
+    #[test]
+    fn up_on_first_item_unselects_and_returns_false_and_resets_offset() {
+        let mut section = section_with_items();
+        section.state.select(Some(0), 0);
+        section.state.set_offset(2);
+
+        assert!(!section.up());
+        assert_eq!(section.state.get_selected(), None);
+        assert_eq!(section.state.offset(), 0);
+    }
+
+    #[test]
+    fn preferred_height_respects_max_height() {
+        let mut section = section_with_items();
+        assert_eq!(section.preferred_height(), 3);
+
+        section.add_max_height(2);
+        assert_eq!(section.preferred_height(), 2);
+    }
+
+    #[test]
+    fn select_item_at_position_ignores_outside_clicks() {
+        let mut section = section_with_items();
+        section.areas[ListSectionArea::List] = Rect::new(0, 0, 20, 3);
+        section.state.select(Some(1), 0);
+
+        section.select_item_at_position(Position::new(30, 30));
+
+        assert_eq!(section.state.get_selected(), Some(1));
+    }
+
+    #[test]
+    fn select_item_at_position_selects_clicked_row_inside_area() {
+        let mut section = section_with_items();
+        section.areas[ListSectionArea::List] = Rect::new(0, 10, 20, 3);
+        section.state.set_content_and_viewport_len(section.items.len(), 3);
+
+        section.select_item_at_position(Position::new(1, 11));
+
+        assert_eq!(section.state.get_selected(), Some(1));
+    }
+
+    #[rstest]
+    fn confirm_calls_callback_once_and_consumes_it(ctx: Ctx) {
+        let mut section = section_with_items();
+        section.state.select(Some(0), 0);
+
+        let calls: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+        let calls_cloned = calls.clone();
+        section.items[0].on_confirm = Some(Box::new(move |_| {
+            *calls_cloned.lock().unwrap() += 1;
+            Ok(())
+        }));
+
+        assert!(section.confirm(&ctx).unwrap());
+        assert!(section.confirm(&ctx).unwrap());
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[rstest]
+    fn double_click_confirms_and_returns_false(ctx: Ctx) {
+        let mut section = section_with_items();
+        section.state.select(Some(0), 0);
+
+        let calls: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+        let calls_cloned = calls.clone();
+        section.items[0].on_confirm = Some(Box::new(move |_| {
+            *calls_cloned.lock().unwrap() += 1;
+            Ok(())
+        }));
+
+        assert!(!section.double_click(Position::new(0, 0), &ctx).unwrap());
+        assert_eq!(*calls.lock().unwrap(), 1);
     }
 }

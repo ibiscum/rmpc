@@ -151,7 +151,7 @@ impl Ctx {
         })
     }
 
-    // TODO: Error comes from crossebeam, try to remove later if it gets solved
+    // TODO: Error comes from crossbeam, try to remove later if it gets solved
     // upstream
     #[allow(clippy::result_large_err)]
     pub(crate) fn render(&self) -> Result<(), SendError<AppEvent>> {
@@ -388,10 +388,58 @@ pub enum StickersSupport {
 
 impl From<StickersSupport> for bool {
     fn from(value: StickersSupport) -> Self {
-        match value {
-            StickersSupport::Supported => true,
-            StickersSupport::Unsupported => false,
-            StickersSupport::UnsupportedAndChecked => false,
-        }
+        matches!(value, StickersSupport::Supported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::{Ctx, StickersSupport};
+    use crate::tests::fixtures::ctx;
+
+    #[test]
+    fn stickers_support_bool_conversion_matches_supported_only() {
+        assert!(bool::from(StickersSupport::Supported));
+        assert!(!bool::from(StickersSupport::Unsupported));
+        assert!(!bool::from(StickersSupport::UnsupportedAndChecked));
+    }
+
+    #[rstest]
+    fn song_stickers_queues_unknown_uri_when_supported(mut ctx: Ctx) {
+        ctx.stickers_supported = StickersSupport::Supported;
+
+        let result = ctx.song_stickers("song://missing");
+
+        assert!(result.is_none());
+        assert!(ctx.stickers_to_fetch.borrow().contains("song://missing"));
+    }
+
+    #[rstest]
+    fn song_stickers_does_not_queue_when_unsupported_checked(mut ctx: Ctx) {
+        ctx.stickers_supported = StickersSupport::UnsupportedAndChecked;
+
+        let result = ctx.song_stickers("song://missing");
+
+        assert!(result.is_none());
+        assert!(!ctx.stickers_to_fetch.borrow().contains("song://missing"));
+    }
+
+    #[rstest]
+    fn song_stickers_if_supported_only_queues_in_supported_mode(mut ctx: Ctx) {
+        ctx.stickers_supported = StickersSupport::Unsupported;
+        assert!(ctx.song_stickers_if_supported("song://a").is_none());
+        assert!(!ctx.stickers_to_fetch.borrow().contains("song://a"));
+
+        ctx.stickers_supported = StickersSupport::Supported;
+        assert!(ctx.song_stickers_if_supported("song://a").is_none());
+        assert!(ctx.stickers_to_fetch.borrow().contains("song://a"));
+    }
+
+    #[rstest]
+    fn query_sync_returns_error_when_request_channel_is_disconnected(ctx: Ctx) {
+        let err = ctx.query_sync(|_| Ok(123_u8)).expect_err("query_sync should fail on disconnected sender");
+        assert!(err.to_string().contains("Failed to send sync query request"));
     }
 }

@@ -61,6 +61,10 @@ pub enum MoveDirection {
     Down,
 }
 
+fn preview_clicked_idx(preview_len: usize, clicked_row: usize) -> Option<usize> {
+    (clicked_row < preview_len).then_some(clicked_row)
+}
+
 #[allow(unused)]
 pub(in crate::ui) trait BrowserPane<T>: Pane
 where
@@ -338,6 +342,7 @@ where
                 if let Some(idx_to_select) =
                     self.stack().current().state.get_at_rendered_row(clicked_row)
                 {
+                    self.stack_mut().current_mut().select_idx(idx_to_select, ctx.config.scrolloff);
                     self.open(false, ctx)?;
                     self.fetch_data_internal(ctx);
                 }
@@ -380,14 +385,15 @@ where
                 // Offset does not need to be accounted for since it is always
                 // scrolled all the way to the top when going
                 // deeper
-                let idx_to_select = self.stack().next_dir_items().and_then(|preview| {
-                    if clicked_row < preview.len() { Some(clicked_row) } else { None }
-                });
-
-                self.open(false, ctx)?;
-                self.stack_mut().current_mut().select_idx(idx_to_select.unwrap_or_default(), 0);
-
-                self.fetch_data_internal(ctx);
+                let idx_to_select = self
+                    .stack()
+                    .next_dir_items()
+                    .and_then(|preview| preview_clicked_idx(preview.len(), clicked_row));
+                if let Some(idx_to_select) = idx_to_select {
+                    self.open(false, ctx)?;
+                    self.stack_mut().current_mut().select_idx(idx_to_select, 0);
+                    self.fetch_data_internal(ctx);
+                }
             }
             MouseEventKind::ScrollUp if current_area.contains(position) => {
                 self.stack_mut()
@@ -1014,6 +1020,7 @@ where
 mod scrollbar_tests {
     use ratatui::layout::Rect;
 
+    use super::preview_clicked_idx;
     use crate::shared::mouse_event::{MouseEvent, MouseEventKind, calculate_scrollbar_position};
 
     #[test]
@@ -1093,5 +1100,18 @@ mod scrollbar_tests {
                     < 0.0001
             );
         }
+    }
+
+    #[test]
+    fn preview_clicked_idx_returns_none_when_row_is_out_of_range() {
+        assert_eq!(preview_clicked_idx(0, 0), None);
+        assert_eq!(preview_clicked_idx(3, 3), None);
+        assert_eq!(preview_clicked_idx(3, 10), None);
+    }
+
+    #[test]
+    fn preview_clicked_idx_returns_clicked_row_when_in_range() {
+        assert_eq!(preview_clicked_idx(1, 0), Some(0));
+        assert_eq!(preview_clicked_idx(3, 2), Some(2));
     }
 }

@@ -55,7 +55,12 @@ impl FromMpd for Song {
             "file" => self.file = value,
             "id" => self.id = value.parse().logerr(key, &value)?,
             "duration" => {
-                self.duration = Some(Duration::from_secs_f64(value.parse().logerr(key, &value)?));
+                let parsed = value.parse::<f64>().logerr(key, &value)?;
+                if !parsed.is_finite() || parsed.is_sign_negative() {
+                    log::error!(key, value = value.as_str(); "Received unsupported value");
+                    return Err(MpdError::Parse(format!("Unsupported duration value '{value}'")));
+                }
+                self.duration = Some(Duration::from_secs_f64(parsed));
             }
             "time" => {} // deprecated or ignored
             "last-modified" => {
@@ -90,10 +95,15 @@ impl FromMpd for Song {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::time::Duration;
+
     use rstest::rstest;
 
     use super::Song;
-    use crate::commands::metadata_tag::MetadataTag;
+    use crate::{
+        commands::metadata_tag::MetadataTag,
+        from_mpd::{FromMpd, LineHandled},
+    };
 
     // Same grammar as the status "audio" field; songs carry it in the
     // "Format" metadata key. See the table in status.rs for the source of
@@ -125,5 +135,87 @@ mod tests {
         assert_eq!(song.samplerate(), None);
         assert_eq!(song.bits(), None);
         assert_eq!(song.channels(), None);
+    }
+
+    #[test]
+    fn next_internal_parses_core_fields_and_ignores_time() {
+        let mut song = Song::default();
+
+        assert!(matches!(
+            song.next_internal("file", "music/track.flac".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+        assert!(matches!(song.next_internal("id", "42".to_string()).unwrap(), LineHandled::Yes));
+        assert!(matches!(
+            song.next_internal("time", "123".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+        assert!(matches!(
+            song.next_internal("duration", "1.5".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+        assert!(matches!(
+            song.next_internal("last-modified", "2024-01-02T03:04:05Z".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+        assert!(matches!(
+            song.next_internal("added", "2024-01-02T03:05:06Z".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+
+        assert_eq!(song.file, "music/track.flac");
+        assert_eq!(song.id, 42);
+        assert_eq!(song.duration, Some(Duration::from_millis(1500)));
+        assert_eq!(
+            song.last_modified,
+            "2024-01-02T03:04:05Z".parse().expect("timestamp should parse")
+        );
+        assert_eq!(
+            song.added,
+            Some("2024-01-02T03:05:06Z".parse().expect("timestamp should parse"))
+        );
+    }
+
+    #[test]
+    fn next_internal_accumulates_repeated_metadata_values() {
+        let mut song = Song::default();
+
+        assert!(matches!(
+            song.next_internal("artist", "A".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+        assert!(matches!(
+            song.next_internal("artist", "B".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+        assert!(matches!(
+            song.next_internal("artist", "C".to_string()).unwrap(),
+            LineHandled::Yes
+        ));
+
+        assert_eq!(
+            song.metadata.get("artist"),
+            Some(&MetadataTag::Multiple(vec!["A".to_string(), "B".to_string(), "C".to_string()]))
+        );
+    }
+
+    #[test]
+    fn next_internal_rejects_non_finite_or_negative_duration() {
+        let mut song = Song::default();
+
+        assert!(song.next_internal("duration", "NaN".to_string()).is_err());
+        assert!(song.next_internal("duration", "-1.0".to_string()).is_err());
+        assert_eq!(song.duration, None);
+    }
+
+    #[test]
+    fn next_internal_rejects_invalid_id_and_timestamp() {
+        let mut song = Song::default();
+
+        assert!(song.next_internal("id", "invalid".to_string()).is_err());
+        assert!(song
+            .next_internal("last-modified", "not-a-timestamp".to_string())
+            .is_err());
+        assert!(song.next_internal("added", "still-not-a-timestamp".to_string()).is_err());
     }
 }

@@ -151,10 +151,115 @@ impl Section for InputSection<'_> {
         self.is_current = true;
         ctx.input.insert_mode(self.buffer_id);
 
-        Ok(true)
+        Ok(false)
     }
 
     fn item_labels_iter(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         Box::new(std::iter::once(self.label.as_ref()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use ratatui::layout::{Position, Rect};
+    use rstest::rstest;
+
+    use super::{InputSection, Section};
+    use crate::{ctx::Ctx, tests::fixtures::ctx};
+
+    #[rstest]
+    fn confirm_enters_insert_mode_when_inactive(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+
+        let should_close = section.confirm(&ctx).unwrap();
+
+        assert!(!should_close);
+        assert!(ctx.input.is_active(section.buffer_id));
+    }
+
+    #[rstest]
+    fn confirm_calls_action_once_when_active(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+        section.add_initial_value("value", &ctx);
+        ctx.input.insert_mode(section.buffer_id);
+
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let calls_cloned = calls.clone();
+        section.add_action(move |_, value| {
+            calls_cloned.lock().unwrap().push(value);
+        });
+
+        let first = section.confirm(&ctx).unwrap();
+        let second = section.confirm(&ctx).unwrap();
+
+        assert!(first);
+        assert!(second);
+        assert_eq!(*calls.lock().unwrap(), vec!["value".to_string()]);
+    }
+
+    #[rstest]
+    fn add_initial_value_populates_input_buffer(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+
+        section.add_initial_value("seed", &ctx);
+
+        assert_eq!(ctx.input.value(section.buffer_id), "seed");
+    }
+
+    #[rstest]
+    fn unselect_clears_current_and_exits_insert_mode_for_its_buffer(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+        section.is_current = true;
+        ctx.input.insert_mode(section.buffer_id);
+
+        section.unselect(&ctx);
+
+        assert!(!section.is_current);
+        assert!(ctx.input.is_normal_mode());
+    }
+
+    #[rstest]
+    fn left_click_selects_only_when_inside_and_not_active(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+        section.area = Rect::new(0, 0, 10, 2);
+
+        section.left_click(Position::new(1, 1), &ctx);
+        assert!(section.is_current);
+
+        section.is_current = false;
+        ctx.input.insert_mode(section.buffer_id);
+        section.left_click(Position::new(1, 1), &ctx);
+        assert!(!section.is_current);
+
+        ctx.input.normal_mode();
+        section.left_click(Position::new(20, 20), &ctx);
+        assert!(!section.is_current);
+    }
+
+    #[rstest]
+    fn double_click_enters_insert_mode_only_when_inside_and_inactive(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+        section.area = Rect::new(0, 0, 10, 2);
+
+        assert!(!section.double_click(Position::new(1, 1), &ctx).unwrap());
+        assert!(ctx.input.is_active(section.buffer_id));
+        assert!(section.is_current);
+
+        assert!(!section.double_click(Position::new(1, 1), &ctx).unwrap());
+        assert!(!section.double_click(Position::new(20, 20), &ctx).unwrap());
+    }
+
+    #[rstest]
+    fn on_close_destroys_buffer_and_restores_normal_mode_if_active(ctx: Ctx) {
+        let mut section = InputSection::new("Label");
+        section.add_initial_value("temp", &ctx);
+        ctx.input.insert_mode(section.buffer_id);
+
+        section.on_close(&ctx).unwrap();
+
+        assert!(ctx.input.is_normal_mode());
     }
 }

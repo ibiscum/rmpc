@@ -40,6 +40,7 @@ impl<T: std::fmt::Debug + DirStackItem + Clone + Send> Browser<T> {
         self
     }
 }
+
 const MIDDLE_COLUMN_SYMBOLS: symbols::border::Set = symbols::border::Set {
     top_right: symbols::line::NORMAL.horizontal_down,
     bottom_right: symbols::line::NORMAL.horizontal_up,
@@ -63,6 +64,10 @@ where
         state: &mut DirStack<T, ListState>,
         ctx: &Ctx,
     ) {
+        self.areas[BrowserArea::Previous] = Rect::default();
+        self.areas[BrowserArea::Current] = Rect::default();
+        self.areas[BrowserArea::Scrollbar] = Rect::default();
+
         let config = &ctx.config;
         let song_format: &[Property<SongProperty>] = self
             .song_format
@@ -111,7 +116,7 @@ where
                         .collect_vec()
                 });
                 if let Some(next) = state.next_mut() {
-                    next.state.set_content_and_viewport_len(next_len, previous_area.height.into());
+                    next.state.set_content_and_viewport_len(next_len, preview_area.height.into());
                 }
                 items
             } else {
@@ -205,5 +210,115 @@ where
                 );
             }
         }
+    }
+    }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use ratatui::{
+        prelude::{Buffer, Rect},
+        widgets::{ListItem, ListState},
+    };
+    use rstest::rstest;
+
+    use super::{Browser, BrowserArea};
+    use crate::{
+        config::theme::properties::{Property, SongProperty},
+        ctx::Ctx,
+        shared::mpd_query::PreviewGroup,
+        tests::fixtures::ctx,
+        ui::dirstack::{DirStack, DirStackItem, Path},
+    };
+
+    #[derive(Debug, Clone)]
+    struct TestItem {
+        path: String,
+        is_file: bool,
+    }
+
+    impl TestItem {
+        fn dir(path: &str) -> Self {
+            Self { path: path.to_string(), is_file: false }
+        }
+
+        fn file(path: &str) -> Self {
+            Self { path: path.to_string(), is_file: true }
+        }
+    }
+
+    impl DirStackItem for TestItem {
+        fn as_path(&self) -> &str {
+            &self.path
+        }
+
+        fn is_file(&self) -> bool {
+            self.is_file
+        }
+
+        fn to_file_preview(&self, _ctx: &Ctx) -> Vec<PreviewGroup> {
+            Vec::new()
+        }
+
+        fn matches(&self, _: &[Property<SongProperty>], _ctx: &Ctx, filter: &str) -> bool {
+            self.path.to_lowercase().contains(&filter.to_lowercase())
+        }
+
+        fn to_list_item<'a>(
+            &self,
+            _song_format: &[Property<SongProperty>],
+            _ctx: &Ctx,
+            _is_marked: bool,
+            _is_current: bool,
+            _matches_filter: bool,
+            _additional_content: Option<String>,
+        ) -> ListItem<'a> {
+            ListItem::new(self.path.clone())
+        }
+
+        fn format(&self, _format: &[Property<SongProperty>], _sep: &str, _ctx: &Ctx) -> String {
+            self.path.clone()
+        }
+    }
+
+    #[rstest]
+    fn render_resets_hidden_column_areas(mut ctx: Ctx) {
+        let config = std::sync::Arc::make_mut(&mut ctx.config);
+        config.theme.column_widths = [100, 0, 0];
+
+        let mut browser = Browser::<TestItem>::new();
+        browser.areas[BrowserArea::Current] = Rect::new(2, 2, 6, 6);
+        browser.areas[BrowserArea::Scrollbar] = Rect::new(3, 3, 7, 7);
+
+        let mut stack = DirStack::<TestItem, ListState>::new(vec![TestItem::file("a")]);
+        let area = Rect::new(0, 0, 30, 5);
+        let mut buf = Buffer::empty(area);
+        browser.render(area, &mut buf, &mut stack, &ctx);
+
+        assert_eq!(browser.areas[BrowserArea::Current], Rect::default());
+        assert_eq!(browser.areas[BrowserArea::Scrollbar], Rect::default());
+    }
+
+    #[rstest]
+    fn preview_branch_sets_next_viewport_len_to_preview_height(ctx: Ctx) {
+        let mut browser = Browser::<TestItem>::new();
+        let mut stack = DirStack::<TestItem, ListState>::new(vec![TestItem::dir("subdir")]);
+        stack.insert(
+            Path::from("subdir"),
+            vec![
+                TestItem::file("f1"),
+                TestItem::file("f2"),
+                TestItem::file("f3"),
+                TestItem::file("f4"),
+            ],
+        );
+
+        let area = Rect::new(0, 0, 60, 4);
+        let mut buf = Buffer::empty(area);
+        browser.render(area, &mut buf, &mut stack, &ctx);
+
+        let preview_height = browser.areas[BrowserArea::Preview].height as usize;
+        let next = stack.next().unwrap();
+        assert_eq!(next.state.viewport_len(), Some(preview_height));
     }
 }

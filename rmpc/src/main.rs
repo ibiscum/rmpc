@@ -56,6 +56,29 @@ use crate::{
 mod tests {
     mod cli_integration;
     pub mod fixtures;
+    mod main_helpers {
+        use std::path::Path;
+
+        use crate::{is_config_hot_reload_allowed, sanitize_mpd_host};
+
+        #[test]
+        fn sanitize_mpd_host_masks_credentials_prefix() {
+            assert_eq!(sanitize_mpd_host("user:secret@localhost"), "***@localhost");
+            assert_eq!(sanitize_mpd_host("token@127.0.0.1"), "***@127.0.0.1");
+        }
+
+        #[test]
+        fn sanitize_mpd_host_leaves_host_without_credentials_unchanged() {
+            assert_eq!(sanitize_mpd_host("localhost"), "localhost");
+            assert_eq!(sanitize_mpd_host("unset"), "unset");
+        }
+
+        #[test]
+        fn config_hot_reload_allowed_requires_enable_flag_and_standard_path() {
+            assert!(!is_config_hot_reload_allowed(false, Path::new("/tmp/config.ron")));
+            assert!(!is_config_hot_reload_allowed(true, Path::new("/tmp/config.ron")));
+        }
+    }
     mod remote_ipc;
 }
 
@@ -197,10 +220,8 @@ fn main() -> Result<()> {
                 },
             );
 
-            let mut mpd_host = ENV.var("MPD_HOST").unwrap_or_else(|_| "unset".to_string());
-            if let Some(at_idx) = mpd_host.find('@') {
-                mpd_host.replace_range(..at_idx, "***");
-            }
+            let mpd_host =
+                sanitize_mpd_host(&ENV.var("MPD_HOST").unwrap_or_else(|_| "unset".to_string()));
             let mpd_port = ENV.var("MPD_PORT").unwrap_or_else(|_| "unset".to_string());
 
             let term = ENV.var("TERM").unwrap_or_else(|_| "unset".to_string());
@@ -472,7 +493,7 @@ fn main() -> Result<()> {
             let _config_watcher_guard = if let Some(config_path) = config_path {
                 if !ctx.config.enable_config_hot_reload {
                     None
-                } else if !is_in_standard_config_dir(&config_path) {
+                } else if !is_config_hot_reload_allowed(true, &config_path) {
                     log::warn!(config_path:? = config_path.to_str();
                         "Config file is not inside any of rmpc's standard config directories, disabling config hot reload");
                     None
@@ -515,4 +536,16 @@ fn print_version() {
         env!("CARGO_PKG_VERSION"),
         option_env!("VERGEN_GIT_DESCRIBE").map(|g| format!(" git {g}")).unwrap_or_default()
     );
+}
+
+fn sanitize_mpd_host(host: &str) -> String {
+    let mut masked = host.to_owned();
+    if let Some(at_idx) = masked.find('@') {
+        masked.replace_range(..at_idx, "***");
+    }
+    masked
+}
+
+fn is_config_hot_reload_allowed(enabled: bool, config_path: &std::path::Path) -> bool {
+    enabled && is_in_standard_config_dir(config_path)
 }

@@ -13,6 +13,10 @@ heavily inspired by [ncmpcpp](https://github.com/ncmpcpp/ncmpcpp) and
 
 Description, configuration and installation methods can be found on [the rmpc website](https://rmpc.mierak.dev)
 
+Local setup notes:
+- Cava/VU meter setup: [docs/cava_config.md](./docs/cava_config.md)
+- CLI options reference: [docs/rmpc-options.md](./docs/rmpc-options.md)
+
 ## Build, run, test and install from source
 
 ```bash
@@ -39,7 +43,7 @@ cargo install --path rmpcd
 ## Main Features
 
 - Album cover art display if your terminal supports either of Kitty, Sixel, Iterm2 protocols, or via ueberzuggpp
-- Cava integration for music visualisation
+- Cava integration for music visualisation (requires `cava` installed on the host OS)
 - Support for [synchronized lyrics](https://en.wikipedia.org/wiki/LRC_(file_format))
 - Ability to play music from YouTube
 - Configurable (T)UI

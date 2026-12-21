@@ -11,7 +11,7 @@ repository = "https://github.com/mierak/rmpc"
 rust-version = "1.97.1"
 
 [workspace.dependencies]
-rmpc-mpd = { path = "rmpc-mpd", version = "0.0.1" }
+rmpc-mpd = { path = "rmpc-mpd", version = "0.0.2-ibiscum.1" }
 rmpc-shared = { path = "rmpc-shared", version = "0.0.1" }
 
 clap ={ version = "4.5.56", features = ["derive", "cargo", "string" ] }

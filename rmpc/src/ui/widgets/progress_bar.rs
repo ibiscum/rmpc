@@ -40,7 +40,7 @@ impl Widget for ProgressBar<'_> {
             let (char, style) = if i == 0 && self.use_track_when_empty && filled_cols == 0 {
                 // start char
                 (self.track_char, self.track_style)
-            } else if i == last_idx && self.use_track_when_empty && filled_cols < last_idx {
+            } else if i == last_idx && self.use_track_when_empty && filled_cols == 0 {
                 // end char
                 (self.track_char, self.track_style)
             } else if i == 0 {
@@ -186,5 +186,57 @@ mod tests {
         assert_eq!(buf[(2, 0)].symbol(), "B");
         assert_eq!(buf[(3, 0)].symbol(), "B");
         assert_eq!(buf[(4, 0)].symbol(), "B");
+    }
+
+    #[test]
+    fn use_track_when_empty_keeps_end_char_for_non_empty_progress() {
+        let wg = ProgressBar {
+            start_char: "S",
+            elapsed_char: "E",
+            thumb_char: "T",
+            track_char: "B",
+            end_char: "X",
+            value: 0.2,
+            use_track_when_empty: true,
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 5, 1);
+        let mut buf = Buffer { area, content: vec![Cell::default(); 5] };
+
+        wg.render(area, &mut buf);
+
+        assert_eq!(buf[(4, 0)].symbol(), "X");
+    }
+
+    #[test]
+    fn render_early_returns_for_zero_sized_areas() {
+        let wg = ProgressBar::default();
+
+        let area_zero_width = Rect::new(0, 0, 0, 1);
+        let mut buf_zero_width = Buffer { area: area_zero_width, content: vec![] };
+        wg.clone().render(area_zero_width, &mut buf_zero_width);
+
+        let area_zero_height = Rect::new(0, 0, 5, 0);
+        let mut buf_zero_height = Buffer { area: area_zero_height, content: vec![] };
+        wg.render(area_zero_height, &mut buf_zero_height);
+    }
+
+    #[test]
+    fn width_one_uses_start_char_only() {
+        let wg = ProgressBar {
+            start_char: "S",
+            elapsed_char: "E",
+            thumb_char: "T",
+            track_char: "B",
+            end_char: "X",
+            value: 1.0,
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 1, 1);
+        let mut buf = Buffer { area, content: vec![Cell::default(); 1] };
+
+        wg.render(area, &mut buf);
+
+        assert_eq!(buf[(0, 0)].symbol(), "S");
     }
 }

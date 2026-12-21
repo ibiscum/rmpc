@@ -13,6 +13,41 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- MPD address resolution now applies CLI/environment/config precedence independently for address and
+  password, so `--password` works even without `--address`; added focused regression coverage for
+  CLI-password-only and CLI-address-with-fallback-password scenarios.
+- MPD client `clear_playlist` now sends `playlistclear` instead of `rm` (which deletes playlists),
+  reconnect now uses the same binary-limit value as initial connect, and added focused regression
+  coverage for clear-vs-delete playlist command mapping.
+- MPD client reconnect handling now has focused regression coverage for handshake/command flow with
+  default binary limit, and added targeted regression coverage for `search(ignore_diacritics)`
+  command-list fallback behavior plus `list_stickers_multiple` mixed success/error recovery and
+  length guarantees.
+- MPD error parsing now classifies unknown numeric ACK error codes consistently (including values
+  above `u8`) as unknown-code errors, and `rmpc-mpd::errors` now has direct regression coverage for
+  ACK parse success/failure branches, `detail_or_display`, and I/O-error→`MpdError` mapping.
+- `rmpc-mpd::filter` docs now consistently reference `CustomQuery`, and added focused regression
+  coverage for `NotExact`/`NotRegex`/`CustomQuery`/`with_type` query generation, special-character
+  escaping in values, and the empty-filter query contract.
+- `rmpc-mpd::from_mpd` now has direct regression coverage for `split_line` delimiter/whitespace
+  behavior and `FromMpd::next` key-lowercasing, unknown-key success path, and error propagation;
+  also clarified the one-space trimming contract after `:`.
+- `rmpc-mpd::mpd_client` now emits `load <playlist>` without forced `0:` range when no position is
+  provided, formats positioned `load` ranges without stray spaces, rejects empty
+  `stringnormalization enable/disable` feature lists with explicit errors in all builds, and adds
+  focused command-builder regression coverage for load formatting, version gates, normalization
+  commands, and find/search query command shape.
+- `rmpc-mpd::proto_client` now propagates initial binary-read errors instead of swallowing them,
+  tightens `OK`/`list_OK` token detection to avoid false-positive `OK*` value classification, and
+  preserves non-newline-terminated value lines; added focused regression coverage for these paths
+  and for read-buffer reinitialization policy decisions.
+- `rmpc-mpd::queue_position` now returns explicit sign-without-number errors for `+`/`-` inputs,
+  and adds focused regression coverage for `as_mpd_str` output plus parse failure paths (empty
+  input, sign-only, and invalid numbers).
+- `rmpc-mpd::single_or_range` now guards against inclusive-end overflow during
+  `RangeInclusive`→exclusive conversion and rejects invalid `range(start, end)` inputs where
+  `end <= start`; added focused regression coverage for formatting, range conversions, overflow, and
+  invalid-range panics.
 - `Dir::remove_all_marked` now removes marked entries in descending-index order so adjacent marked
   rows are no longer skipped during deletion.
 - `DirOrSong` directory formatting now renders empty names as `Untitled`, aligning list rendering,
@@ -39,6 +74,112 @@ All notable changes to this project will be documented in this file.
   position fallback, and invalid-image errors.
 - Ueberzug image backend now persists refreshed daemon PIDs after spawn/restart, and has regression
   coverage for socket-path and JSON payload formatting contracts.
+- Input buffer tests now align assertion messages with actual expected behavior and add focused
+  regression coverage for push insertion, grapheme-aware span rendering windows, and helper
+  grapheme boundary functions.
+- Input key-event mapping now has direct regression coverage for movement/delete shortcuts,
+  unmapped keys, and current multi-modifier precedence behavior.
+- Input manager now uses explicit buffer replacement in `create_buffer` and has regression coverage
+  for mode resets, insert-vs-normal input handling, and buffer wrapper forwarding behavior.
+- `Ctx` now has direct regression coverage for sticker-fetch queueing semantics, supported-mode
+  gating, and disconnected `query_sync` error handling; also simplifies `StickersSupport`→`bool`
+  conversion and fixes a crossbeam comment typo.
+- Main-entry helper coverage now includes MPD_HOST credential masking and config hot-reload gating
+  helper behavior used by debug/startup paths.
+- Build script artifact directory resolution now returns explicit I/O errors instead of panicking
+  on missing manifest parent paths, and man/completion generation reuses that shared helper.
+- `rmpc-shared` env abstraction now has direct `test-impl` regression coverage for `var`/`var_os`,
+  `remove`/`clear`, and lock-scoped mutation behavior.
+- `rmpc-shared` path helpers now have direct `test-impl` regression coverage for XDG/home
+  resolution, config path selection, canonicalized standard-config-dir checks, and `theme_paths`
+  ordering/panic contract.
+- `rmpc-shared` path helper docs/comments were clarified for `theme_paths` panic conditions and
+  `absolute_env_var_expand_path` return semantics, without behavior changes.
+- `rmpc-shared` string extension helpers now have direct regression coverage for regex escaping
+  semantics, UTF-8 lossy conversion behavior (valid/invalid/empty input), and in-place trailing
+  whitespace trimming (including Unicode whitespace).
+- `rmpc-shared::Version` parsing now rejects leftover dot-separated segments (for example
+  `1.2.3.4`) and has focused regression coverage for parse strictness/edge cases and display
+  roundtrips.
+- Menu modal `InputSection` now has direct regression coverage for confirm/selection/mouse/close
+  state transitions, and double-click now explicitly returns the non-closing result while still
+  entering insert mode.
+- Menu modal `ListSection` now handles empty-section up/down navigation as non-handled (allowing
+  section switching), applies case-insensitive filter matching for highlight checks, and has direct
+  regression coverage for navigation/click/confirm/double-click/preferred-height behavior.
+- Menu modal helpers now normalize trimmed custom ratings before writing stickers and reject
+  whitespace-only new-playlist names; added focused regression coverage for rating/name input
+  normalization helpers.
+- Browser widget now resets hidden-column hit-test areas before each render to avoid stale mouse
+  regions, aligns preview-child viewport sizing to preview-column height, and has focused
+  regression coverage for both behaviors.
+- Button widget state handling now clamps selected index to the last valid button, safely handles
+  zero-button group renders, and resynchronizes area slots with button count; added focused
+  regression coverage for selection wrapping/clamping and render edge cases.
+- Button group state now treats `prev()` consistently with zero-button `next()` behavior (no-op),
+  exposes read-only `button_count()` access, and adds focused regression coverage for hit-testing
+  (`get_button_idx_at`) and zero-button navigation edge cases.
+- Header widget now applies base theme text style consistently across left/center/right segments,
+  and has focused regression coverage for property template text ordering plus empty-row/tiny-area
+  render safety.
+- Input widget now aligns border-focus styling with active input-buffer state, removes redundant
+  no-op area shrinking, and adds focused regression coverage for placeholder precedence, active
+  border styling, and tiny-area render safety.
+- Widgets module now has focused regression coverage for shared line-offset alignment math
+  (`get_line_offset`) across left/center/right alignment and saturation edge cases.
+- Progress bar `use_track_when_empty` now only replaces start/end symbols when progress is truly
+  empty, with added regression coverage for that contract plus zero-sized and width-one render edge
+  cases.
+- Scan-status widget now exposes a read-only `get_str(&self)` API (no unnecessary mutability), and
+  has focused regression coverage for idle state, valid spinner symbol output, and bucket-based
+  rotation behavior.
+- Scrolling-line widget now removes dead render-state accumulation, explicitly documents left-edge
+  rendering while scrolling, and adds focused regression coverage for zero-sized areas, non-scrolling
+  alignment, progress-driven scrolling, and separator wrapping.
+- Tabs widget now keeps rendered area slots synchronized when titles are replaced, aligns tab start
+  offsets to the block inner area, and reliably clears stale trailing tab hit-areas when width is
+  exhausted; added focused regression coverage for these render/layout contracts.
+- Virtualized table widget now avoids temporary in-viewport selection aliasing when the persisted
+  selected index is outside the rendered offset window, and has focused regression coverage for
+  slice virtualization plus offset/selection restoration contracts.
+- Volume widget now uses shared/clamped meter quantization for both string and render paths,
+  handles out-of-range values without slicing panics, and adds focused regression coverage for
+  boundary rendering and zero-sized area safety.
+- Browser pane mouse handling now applies double-click selection to the clicked current-row item
+  before opening, avoids preview-click fallback selection to index 0 for out-of-range rows, and
+  adds focused regression coverage for preview row index bounds handling.
+- Dir-or-song sorting tests now correctly exercise reversed modified-time ordering in the
+  non-grouped path, and adds focused regression coverage for lsinfo-to-browser conversion across
+  playlist visibility modes plus constructor/accessor invariants.
+- UI module now logs parse failures consistently for global command execution paths, and adds
+  focused regression coverage for tab cycling helpers and level color/style mappings.
+- Song-ext ellipsizing now respects the configured ellipsis symbol in narrow-width fallback and
+  handles zero-width truncation deterministically; added focused regression coverage for timestamp
+  formatting precision and ellipsize edge cases.
+- Tab-screen resize bookkeeping now keeps per-pane areas (not full-tab area) for post-resize
+  focus/navigation decisions, and adds focused regression coverage for pane adjacency/closest
+  selection filtering.
+- Bumped `rmpc-mpd` crate version to `0.0.2-ibiscum.1` and aligned workspace dependency metadata
+  so `rmpc` continues compiling against the updated local crate version.
+- `rmpc-mpd` current-song parsing now rejects non-finite/negative duration values without panic,
+  and adds focused regression coverage for core field parsing, repeated metadata accumulation,
+  ignored deprecated `time`, and malformed input error handling.
+- `rmpc-mpd` decoder parsing now keeps suffix/mime lists deterministically sorted for all decoders
+  (including the last parsed plugin) and adds focused regression coverage for multi-plugin parsing,
+  pre-plugin error handling, and unknown-key passthrough behavior.
+- `rmpc-mpd` idle-event parsing now validates the expected `changed` key before accepting events,
+  and adds focused regression coverage for full token mapping, unknown-token passthrough, and
+  duplicate/order preservation.
+- Documentation now explicitly notes that the VU meter requires the external `cava` binary to be
+  installed on the host OS.
+- Added dedicated Cava setup guide at `docs/cava_config.md` covering installation, pane setup,
+  configuration fields, and troubleshooting for displaying the VU meter.
+- Fixed Cava guide links to use repository-relative paths and removed an accidentally created empty
+  nested `tabs.rs` path artifact.
+- Expanded Cava guide with a concrete remote-host FIFO setup: MPD `audio_output` snippet, remote
+  rmpc config path locations, FIFO `cava` input example, and `Pane(Cava)` tab example.
+- Added `docs/rmpc-options.md`, a man-page-style command-line reference covering global options
+  and command/subcommand option usage.
 
 ## [0.12.0] - 2026-12-06
 
