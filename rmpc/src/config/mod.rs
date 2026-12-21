@@ -290,7 +290,7 @@ impl ConfigFile {
         let active_panes = Config::calc_active_panes(&tabs.tabs, &theme.layout);
 
         let (address, password) =
-            rmpc_mpd::address::resolve(address_cli, password_cli, self.address, self.password);
+            rmpc_mpd::address::resolve(address_cli, password_cli, &self.address, self.password);
         let album_art_method = self.album_art.method;
         let mut config = Config {
             theme_name: self.theme,

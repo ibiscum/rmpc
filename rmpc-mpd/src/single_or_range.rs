@@ -29,6 +29,11 @@ impl SingleOrRange {
         Self { start: idx, end: None }
     }
 
+    /// Creates a half-open range `[start, end)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `end <= start`.
     pub fn range(start: usize, end: usize) -> Self {
         assert!(end > start, "Invalid range: expected end > start, got {start}..{end}");
         Self { start, end: Some(end) }

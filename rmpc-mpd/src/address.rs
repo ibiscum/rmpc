@@ -39,7 +39,7 @@ impl Default for MpdAddress {
 pub fn resolve(
     addr_from_cli: Option<String>,
     pw_from_cli: Option<String>,
-    addr_from_config: String,
+    addr_from_config: &str,
     pw_from_config: Option<String>,
 ) -> (MpdAddress, Option<MpdPassword>) {
     let (cli_addr, cli_pw) = resolve_cli(addr_from_cli, pw_from_cli);
@@ -56,8 +56,8 @@ pub fn resolve(
     (addr, pw)
 }
 
-fn resolve_config(addr: String, pw: Option<String>) -> (MpdAddress, Option<MpdPassword>) {
-    let var_expanded = env_var_expand(&addr);
+fn resolve_config(addr: &str, pw: Option<String>) -> (MpdAddress, Option<MpdPassword>) {
+    let var_expanded = env_var_expand(addr);
     let expanded = tilde_expand(&var_expanded);
     let addr = if expanded.starts_with('/') {
         MpdAddress::SocketPath(expanded.into_owned())
@@ -187,7 +187,7 @@ mod tests {
             ENV.set("MPD_PORT".to_string(), port.to_string());
         }
 
-        let result = resolve(cli_addr.map(|v| v.to_string()), cli_pw.map(|v| v.to_string()), config_addr.to_string(), config_pw.map(|v| v.to_string()));
+        let result = resolve(cli_addr.map(|v| v.to_string()), cli_pw.map(|v| v.to_string()), config_addr, config_pw.map(|v| v.to_string()));
 
         assert_eq!(result.0, expected_addr);
         assert_eq!(result.1, expected_pw);
