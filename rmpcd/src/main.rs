@@ -278,13 +278,7 @@ async fn run(instance: Option<String>) -> Result<()> {
         }
         None => None,
     };
-    let ctx = Arc::new(RwLock::new(Ctx {
-        current_song: current_song.clone(),
-        status: status.clone(),
-        queue,
-        album_art,
-        last_written_album_art_song_uri: None,
-    }));
+    let ctx = Arc::new(RwLock::new(Ctx::new(current_song.clone(), status.clone(), queue, album_art)));
 
     let enable_mpris = lua_config.get::<Option<bool>>("mpris")?.unwrap_or(false);
     let tx = if enable_mpris {

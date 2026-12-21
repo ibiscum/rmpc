@@ -13,6 +13,38 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Removed duplicate `mime_guess` package entries from `Cargo.lock` that broke all-features test
+  resolution with a lockfile parse error.
+- `ui/dirstack::Path` no longer defines duplicate `len` and `starts_with` methods after merge
+  conflict resolution, restoring successful `rmpc` test compilation.
+- `rmpc-shared::Env` now keeps `remove` API signatures consistent across feature sets and treats
+  non-UTF8 lookup keys in the `test-impl` backend as not-present; added unix regression coverage.
+- `rmpc-shared::paths` now has focused regression coverage for relative XDG fallback behavior,
+  empty-`HOME` fallback suppression, and `absolute_env_var_expand_path` non-absolute/tilde paths.
+- `rmpc-shared::string_ext` now has focused regression coverage for mixed-string regex escaping
+  stability and all-whitespace trailing-trim behavior.
+- `rmpc-shared::Version` now classifies empty dot-separated components (for example `.1.2`,
+  `1..2`, `1.2.`) as invalid-format errors; added focused regression coverage.
+- `rmpc-shared::Version` parsing now accepts SemVer prerelease/build suffixes (for example
+  `1.2.3-ibiscum.1` and `1.2.3+build.7`) while still parsing/storing the numeric core version.
+- `rmpcd::inhibit::backend::set_backend` now has focused async regression coverage for inhibit/
+  uninhibit transitions, no-op behavior when state already matches playback, and failure-state
+  preservation when backend calls return errors.
+- `rmpcd::inhibit::logind` now uses a small internal state helper for inhibition FD lifecycle and
+  has focused regression coverage for default/inhibited/cleared state behavior.
+- `rmpcd::inhibit::IdleInhibitor` now has focused regression coverage for disabled no-op behavior
+  and backend orchestration outcomes (no backends, successful aggregation, all-backend failures).
+- `rmpcd::inhibit::screensaver` now keeps inhibition state until DBus uninhibit succeeds (no
+  premature cookie drop on failure) and has focused regression coverage for cookie state lifecycle.
+- `rmpcd::AsyncClient` reconnect handling now defers queued non-shutdown messages instead of
+  dropping them during reconnect attempts, and replays them after reconnect; added focused
+  regression coverage for reconnect-drain behavior and shutdown acknowledgment.
+- `rmpcd::Ctx` now has a constructor that consistently initializes
+  `last_written_album_art_song_uri` to `None`, and added focused regression coverage for that
+  initialization invariant.
+- `rmpcd::event_loop` now clears album-art state when the current song transitions to `None`
+  (instead of leaving stale art), and has focused regression coverage for song-identity matching
+  and `Some`→`None` transition detection.
 - MPD address resolution now applies CLI/environment/config precedence independently for address and
   password, so `--password` works even without `--address`; added focused regression coverage for
   CLI-password-only and CLI-address-with-fallback-password scenarios.

@@ -81,6 +81,34 @@ mod tests {
     }
 
     #[test]
+    fn xdg_relative_paths_fallback_and_runtime_rejects_non_absolute() {
+        let _lock = ENV.lock();
+        ENV.clear();
+
+        ENV.set("HOME", "/home/some_user");
+        ENV.set("XDG_CONFIG_HOME", "relative-config");
+        ENV.set("XDG_DATA_HOME", "relative-data");
+        ENV.set("XDG_CACHE_HOME", "relative-cache");
+        ENV.set("XDG_RUNTIME_DIR", "relative-runtime");
+
+        assert_eq!(config_dir(), Some(PathBuf::from("/home/some_user/.config")));
+        assert_eq!(data_dir(), Some(PathBuf::from("/home/some_user/.local/share")));
+        assert_eq!(cache_dir(), Some(PathBuf::from("/home/some_user/.cache")));
+        assert_eq!(runtime_dir(), None);
+    }
+
+    #[test]
+    fn empty_home_yields_no_home_fallback_paths() {
+        let _lock = ENV.lock();
+        ENV.clear();
+        ENV.set("HOME", "");
+        ENV.remove("XDG_CONFIG_HOME");
+
+        assert_eq!(home_dir(), None);
+        assert_eq!(config_paths(None).len(), 0);
+    }
+
+    #[test]
     fn standard_config_dir_check_uses_canonicalized_parent() {
         let _lock = ENV.lock();
         ENV.clear();
@@ -304,7 +332,7 @@ pub mod utils {
     #[cfg(feature = "test-impl")]
     #[allow(clippy::unwrap_used)]
     mod tests {
-        use std::path::PathBuf;
+        use std::path::{Path, PathBuf};
 
         use test_case::test_case;
 
@@ -408,6 +436,26 @@ pub mod utils {
             ENV.set("EMPTY".to_string(), String::new());
             let got = absolute_env_var_expand_path(PathBuf::from(input).as_path()).ok().unwrap();
             assert_eq!(got, Some(PathBuf::from(expected)));
+        }
+
+        #[test]
+        fn absolute_env_var_expand_path_rejects_non_absolute_path() {
+            let _lock = ENV.lock();
+            ENV.clear();
+            ENV.set("VALUE", "path");
+
+            let err = absolute_env_var_expand_path(Path::new("start/$VALUE/end")).unwrap_err();
+            assert_eq!(err.to_string(), "Path is not absolute: start/path/end");
+        }
+
+        #[test]
+        fn absolute_env_var_expand_path_expands_tilde_after_env_expansion() {
+            let _lock = ENV.lock();
+            ENV.clear();
+            ENV.set("HOME", "/home/some_user");
+
+            let got = absolute_env_var_expand_path(Path::new("~/yes")).ok().unwrap();
+            assert_eq!(got, Some(PathBuf::from("/home/some_user/yes")));
         }
     }
 }

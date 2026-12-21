@@ -84,6 +84,15 @@ mod tests {
     }
 
     #[test]
+    fn escape_regex_chars_handles_mixed_input_without_reordering() {
+        let input = String::from(r"a+b(c)[d]{e}|f^g$h.i\j-k~l#m&n?");
+        assert_eq!(
+            input.escape_regex_chars(),
+            r"a\+b\(c\)\[d\]\{e\}\|f\^g\$h\.i\\j\-k\~l\#m\&n\?"
+        );
+    }
+
+    #[test]
     fn char_regex_special_matrix_is_stable() {
         assert!('\\'.is_regex_special_char());
         assert!('~'.is_regex_special_char());
@@ -133,5 +142,12 @@ mod tests {
         let mut s = String::from("value\u{2003}");
         s.trim_end_in_place();
         assert_eq!(s, "value");
+    }
+
+    #[test]
+    fn trim_end_in_place_turns_all_whitespace_into_empty_string() {
+        let mut s = String::from(" \n\t\u{2003}");
+        s.trim_end_in_place();
+        assert_eq!(s, "");
     }
 }

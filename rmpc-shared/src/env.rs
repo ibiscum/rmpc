@@ -32,7 +32,7 @@ impl Env {
 
     pub fn clear(&self) {}
 
-    pub fn remove(&self, _key: &str) {}
+    pub fn remove(&self, _key: impl AsRef<str>) {}
 }
 
 #[allow(clippy::unwrap_used)]
@@ -41,7 +41,7 @@ impl Env {
 impl Env {
     pub fn var<K: AsRef<OsStr>>(&self, key: K) -> Result<String, std::env::VarError> {
         let Some(key) = key.as_ref().to_str() else {
-            return Err(std::env::VarError::NotUnicode("".into()));
+            return Err(std::env::VarError::NotPresent);
         };
 
         self.vars.lock().unwrap().get(key).cloned().ok_or(std::env::VarError::NotPresent)
@@ -108,5 +108,18 @@ mod tests {
         ENV.clear();
         ENV.set("LOCKED", "ok");
         assert_eq!(ENV.var("LOCKED").ok().as_deref(), Some("ok"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_key_is_treated_as_not_present() {
+        use std::{env::VarError, os::unix::ffi::OsStringExt};
+
+        let _lock = ENV.lock();
+        ENV.clear();
+
+        let key = std::ffi::OsString::from_vec(vec![0xFF]);
+        assert!(matches!(ENV.var(&key), Err(VarError::NotPresent)));
+        assert!(ENV.var_os(&key).is_none());
     }
 }

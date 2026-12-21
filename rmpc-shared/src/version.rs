@@ -34,7 +34,21 @@ impl FromStr for Version {
     type Err = VersionParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut parts = s.trim().split('.');
+        fn parse_component(value: &str, name: &str, input: &str) -> Result<u8, VersionParseError> {
+            if value.is_empty() {
+                return Err(VersionParseError::InvalidFormat(format!(
+                    "Cannot parse {name} version from '{input}'"
+                )));
+            }
+
+            Ok(value.parse()?)
+        }
+
+        let trimmed = s.trim();
+        let core = trimmed
+            .split_once(['-', '+'])
+            .map_or(trimmed, |(core, _suffix)| core);
+        let mut parts = core.split('.');
         let major = parts.next().ok_or(VersionParseError::InvalidFormat(format!(
             "Cannot parse major version from '{s}'"
         )))?;
@@ -51,7 +65,11 @@ impl FromStr for Version {
             )));
         }
 
-        Ok(Self { major: major.parse()?, minor: minor.parse()?, patch: patch.parse()? })
+        Ok(Self {
+            major: parse_component(major, "major", s)?,
+            minor: parse_component(minor, "minor", s)?,
+            patch: parse_component(patch, "patch", s)?,
+        })
     }
 }
 
@@ -132,6 +150,14 @@ mod tests {
     }
 
     #[test]
+    fn test_version_parse_rejects_empty_components_as_invalid_format() {
+        for input in [".1.2", "1..2", "1.2."] {
+            let err = input.parse::<Version>().unwrap_err();
+            assert!(matches!(err, VersionParseError::InvalidFormat(_)));
+        }
+    }
+
+    #[test]
     fn test_version_parse_rejects_out_of_range_values() {
         let err = "256.0.0".parse::<Version>().unwrap_err();
         assert!(matches!(err, VersionParseError::Parse(_)));
@@ -141,5 +167,23 @@ mod tests {
     fn test_version_display_roundtrip() {
         let version: Version = "12.34.56".parse().unwrap();
         assert_eq!(version.to_string(), "12.34.56");
+    }
+
+    #[test]
+    fn test_version_parse_accepts_semver_prerelease_for_forks() {
+        let version: Version = "1.2.3-ibiscum.1".parse().unwrap();
+        assert_eq!(version, Version::new(1, 2, 3));
+    }
+
+    #[test]
+    fn test_version_parse_accepts_semver_build_metadata() {
+        let version: Version = "1.2.3+build.7".parse().unwrap();
+        assert_eq!(version, Version::new(1, 2, 3));
+    }
+
+    #[test]
+    fn test_version_parse_accepts_semver_prerelease_and_build_metadata() {
+        let version: Version = "1.2.3-ibiscum.1+build.7".parse().unwrap();
+        assert_eq!(version, Version::new(1, 2, 3));
     }
 }

@@ -93,13 +93,12 @@ pub async fn init(
                     // see phantom song changes mid-song (double
                     // notifications, broken scrobbles), while MPRIS still
                     // wants the refreshed metadata.
-                    let identity_changed = ro_song.as_ref().map(|s| (s.id, s.file.as_str()))
-                        != song.as_ref().map(|s| (s.id, s.file.as_str()));
+                    let identity_changed = song_identity(ro_song) != song_identity(&song);
 
                     if identity_changed {
+                        album_art_changed = true;
                         album_art = if let Some(s) = &song {
                             let uri = s.file.clone();
-                            album_art_changed = true;
                             client
                                 .run(move |c| c.find_album_art(&uri, AlbumArtOrder::EmbeddedFirst))
                                 .await
@@ -313,4 +312,31 @@ pub fn start_update_loop(
             }
         }
     })
+}
+
+fn song_identity(song: &Option<rmpc_mpd::commands::Song>) -> Option<(u32, &str)> {
+    song.as_ref().map(|s| (s.id, s.file.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::song_identity;
+    use rmpc_mpd::commands::Song;
+
+    #[test]
+    fn song_identity_uses_id_and_file_only() {
+        let mut old = Song { id: 7, file: "a.flac".into(), ..Song::default() };
+        let mut new = Song { id: 7, file: "a.flac".into(), ..Song::default() };
+        old.duration = Some(std::time::Duration::from_secs(10));
+        new.duration = Some(std::time::Duration::from_secs(20));
+
+        assert_eq!(song_identity(&Some(old)), song_identity(&Some(new)));
+    }
+
+    #[test]
+    fn song_identity_detects_transition_to_none() {
+        let song = Song { id: 7, file: "a.flac".into(), ..Song::default() };
+
+        assert_ne!(song_identity(&Some(song)), song_identity(&None));
+    }
 }

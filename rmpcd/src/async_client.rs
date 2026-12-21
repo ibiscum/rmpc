@@ -93,6 +93,23 @@ fn handle_msg(msg: Msg, client: &mut MpdClient, shutting_down: &mut bool) {
     }
 }
 
+fn drain_reconnect_msgs(
+    rx: &mut mpsc::UnboundedReceiver<Msg>,
+    deferred_msgs: &mut Vec<Msg>,
+) -> bool {
+    while let Ok(msg) = rx.try_recv() {
+        match msg {
+            Msg::Shutdown(done) => {
+                let _ = done.send(());
+                return true;
+            }
+            other => deferred_msgs.push(other),
+        }
+    }
+
+    false
+}
+
 fn worker_loop(
     mut client: MpdClient,
     mut rx: mpsc::UnboundedReceiver<Msg>,
@@ -154,12 +171,10 @@ fn worker_loop(
                     shared.idle_state.store(IDLE_STATE_NOT_IDLE, Ordering::Release);
 
                     let mut delay = reconnect_base_delay;
+                    let mut deferred_msgs = Vec::new();
                     loop {
-                        while let Ok(msg) = rx.try_recv() {
-                            if let Msg::Shutdown(done) = msg {
-                                let _ = done.send(());
-                                break 'outer;
-                            }
+                        if drain_reconnect_msgs(&mut rx, &mut deferred_msgs) {
+                            break 'outer;
                         }
 
                         thread::sleep(delay);
@@ -180,6 +195,12 @@ fn worker_loop(
                                 info!("Reconnected to MPD");
                                 resubscribe(&mut client, &shared);
                                 on_reconnect();
+                                for msg in deferred_msgs.drain(..) {
+                                    handle_msg(msg, &mut client, &mut shutting_down);
+                                    if shutting_down {
+                                        break 'outer;
+                                    }
+                                }
                                 continue 'outer;
                             }
                             Err(e) => {
@@ -331,5 +352,42 @@ impl AsyncClient {
         if done_rx.await.is_err() {
             warn!("shutdown: worker exited without acknowledging");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Msg, drain_reconnect_msgs};
+    use tokio::sync::{mpsc, oneshot};
+
+    #[test]
+    fn drain_reconnect_msgs_defers_non_shutdown_messages() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut deferred = Vec::new();
+
+        tx.send(Msg::SkipToIdle).expect("send should work");
+        tx.send(Msg::Run(Box::new(|_| {}))).expect("send should work");
+
+        let should_stop = drain_reconnect_msgs(&mut rx, &mut deferred);
+
+        assert_eq!(should_stop, false);
+        assert_eq!(deferred.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn drain_reconnect_msgs_acknowledges_shutdown_and_stops() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut deferred = Vec::new();
+        let (done_tx, done_rx) = oneshot::channel();
+
+        tx.send(Msg::SkipToIdle).expect("send should work");
+        tx.send(Msg::Shutdown(done_tx)).expect("send should work");
+        tx.send(Msg::SkipToIdle).expect("send should work");
+
+        let should_stop = drain_reconnect_msgs(&mut rx, &mut deferred);
+
+        assert_eq!(should_stop, true);
+        assert_eq!(deferred.len(), 1);
+        done_rx.await.expect("shutdown should be acknowledged");
     }
 }

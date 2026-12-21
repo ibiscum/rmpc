@@ -1,9 +1,9 @@
 name: Release rmpcd
 
 on:
-  push:
-    tags:
-      - "rmpcd-v*.*.*"
+  # push:
+  #   tags:
+  #     - "rmpcd-v*.*.*"
   workflow_dispatch:
     inputs:
       release:
