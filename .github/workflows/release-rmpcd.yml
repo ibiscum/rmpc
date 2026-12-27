@@ -50,7 +50,7 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check that the tag matches the rmpcd version
         if: startsWith(github.ref, 'refs/tags/')
@@ -115,7 +115,7 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check that the tag matches the rmpcd version
         if: startsWith(github.ref, 'refs/tags/')
