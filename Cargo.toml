@@ -30,7 +30,7 @@ test-case = "3.3.1"
 # build
 clap_complete = "4.5.65"
 clap_mangen = "0.3.4"
-vergen-gitcl = { version = "9.1.0", features = ["build"] }
+vergen-gitcl = { version = "10.2.1", features = ["build"] }
 
 ansi_colours = "1"
 base64 = "0.23.1"
